@@ -1,0 +1,21 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.4; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+main { max-width: 44rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; justify-content: space-between; align-items: center; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+label { display: block; margin: .6rem 0; }
+input { display: block; box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .6rem; font: inherit; }
+button { font: inherit; padding: .6rem 1rem; margin-top: .4rem; border-radius: .5rem; border: 1px solid #1a6b4a; background: #1a6b4a; color: #fff; }
+button.quiet { background: transparent; color: inherit; border-color: #8886; }
+button:disabled { opacity: .6; }
+.or { margin: .8rem 0 0; opacity: .7; }
+.badge { border: 1px solid #8886; border-radius: 1rem; padding: .1rem .6rem; font-size: .85rem; }
+#message { border: 1px solid #c33; border-radius: .5rem; padding: .6rem; }
+#downloads a { display: block; margin: .5rem 0; overflow-wrap: anywhere; }
+#downloads small { display: block; opacity: .7; overflow-wrap: anywhere; }
+pre { background: #8881; border-radius: .5rem; padding: .6rem; max-height: 55vh; overflow: auto; font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre:empty { display: none; }
+ul { list-style: none; padding: 0; }
+li button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }

@@ -5,7 +5,8 @@ Builds a debug APK from an Android/Gradle project inside a sandboxed container.
 The build has no network unless -UseRegistries is given, which routes it through
 a proxy that only reaches package registries. -Runtime runsc adds gVisor.
 Exit codes: 0 ok, 2 setup problem, 64 unbuildable input, 65 build failed,
-70 the sandbox itself died, 124 timed out, 137 out of memory.
+70 the sandbox itself died, 124 timed out, 130 cancelled, 137 out of memory.
+-JobName and -CancelFile let a supervisor find the containers and stop the build.
 .EXAMPLE
 .\scripts\build-apk.ps1 -Project .\samples\hello-java -AcceptAndroidSdkLicense
 #>
@@ -22,6 +23,8 @@ param(
     [Alias("AllowNetwork")][switch]$UseRegistries,
     [string]$Runtime = "",
     [switch]$Quiet,
+    [ValidatePattern('^apkf-[a-z0-9]+$')][string]$JobName,
+    [string]$CancelFile = "",
     [switch]$AcceptAndroidSdkLicense,
     [switch]$Rebuild,
     [string]$Image = "apk-foundry/android-builder:m2",
@@ -59,6 +62,7 @@ if ($UseRegistries -and [int]($engine.Split('.')[0]) -lt 28) {
 
 if (-not (Test-Path -LiteralPath $Project -PathType Container)) { Stop-Setup "Project folder not found: $Project" }
 $projectPath = (Resolve-Path -LiteralPath $Project).Path
+if ($projectPath.Contains(",")) { Stop-Setup "The project path must not contain a comma." }
 
 if ($Rebuild -or -not (docker images -q $Image)) {
     if (-not $AcceptAndroidSdkLicense) {
@@ -74,7 +78,7 @@ if ($UseRegistries -and ($Rebuild -or -not (docker images -q $ProxyImage))) {
 }
 
 $outPath = (New-Item -ItemType Directory -Force -Path $Out).FullName
-$name = "apkf-" + [guid]::NewGuid().ToString("N").Substring(0, 12)
+$name = if ($JobName) { $JobName } else { "apkf-" + [guid]::NewGuid().ToString("N").Substring(0, 12) }
 $net = "$name-net"
 $external = "$name-ext"
 $proxy = "$name-proxy"
@@ -99,6 +103,7 @@ if ($Runtime -ne "runsc") {
 }
 
 $timedOut = $false
+$cancelled = $false
 $code = 2
 $logs = $null
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -145,6 +150,11 @@ try {
     while ((docker inspect -f '{{.State.Running}}' $name) -eq "true") {
         $status = docker exec $name sh -c 'cat /tmp/apkf.status 2>/dev/null || true'
         if ($status) { break }
+        if ($CancelFile -and (Test-Path -LiteralPath $CancelFile)) {
+            docker kill $name | Out-Null
+            $cancelled = $true
+            break
+        }
         if ($clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
             docker kill $name | Out-Null
             $timedOut = $true
@@ -157,7 +167,9 @@ try {
         if (-not $logs.HasExited) { Stop-Process -Id $logs.Id }
     }
 
-    if ($timedOut) {
+    if ($cancelled) {
+        $code = 130
+    } elseif ($timedOut) {
         $code = 124
     } elseif ($status) {
         # Written from inside the sandbox, so treat it as untrusted text.
