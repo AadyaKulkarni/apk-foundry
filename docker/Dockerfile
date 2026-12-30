@@ -34,7 +34,8 @@ RUN curl -fsSL -o /tmp/tools.zip "https://dl.google.com/android/repository/comma
  && rm /tmp/tools.zip
 
 RUN yes | sdkmanager --licenses > /dev/null \
- && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0"
+ && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" \
+ && chmod -R a+rX "$ANDROID_HOME"
 
 # Build a throwaway project once so common dependencies are already on disk.
 FROM sdk AS warmup
