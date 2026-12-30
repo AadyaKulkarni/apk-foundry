@@ -9,23 +9,46 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  milestone-1:
+  sandbox:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [runc, runsc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Lint the build script
-        run: shellcheck docker/build.sh
-      - name: Build the image (cold)
+      - name: Lint shell scripts
         run: |
+          shellcheck docker/build.sh
+          shellcheck -s bash -S error tests/attacks/*.sh
+      - name: Install gVisor
+        if: matrix.runtime == 'runsc'
+        run: |
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases 20261230 main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update
+          sudo apt-get install -y runsc
+          sudo runsc install
+          sudo systemctl restart docker
+          runsc --version
+      - name: Build the images (cold)
+        id: images
+        run: |
+          docker version --format 'docker {{.Server.Version}}'
           start=$(date +%s)
-          docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t apk-foundry/android-builder:m1 docker
+          docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t apk-foundry/android-builder:m2 docker
           echo "image build: $(( $(date +%s) - start ))s"
-          docker images apk-foundry/android-builder:m1 --format 'image size: {{.Size}}'
+          docker build -t apk-foundry/egress-proxy:m2 docker/proxy
       - name: Milestone 1 tests
         shell: pwsh
-        run: ./tests/milestone1.ps1
+        run: ./tests/milestone1.ps1 -Runtime ${{ matrix.runtime == 'runsc' && 'runsc' || 'runc' }}
+      - name: Milestone 2 attack tests
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/milestone2.ps1 -Runtime ${{ matrix.runtime == 'runsc' && 'runsc' || 'runc' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.runtime == 'runc'
         with:
           name: sample-apks
           path: out/**/*.apk

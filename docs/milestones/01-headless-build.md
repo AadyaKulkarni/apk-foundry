@@ -29,8 +29,8 @@ Set-ExecutionPolicy -Scope Process RemoteSigned
 # First run also builds the image
 .\scripts\build-apk.ps1 -Project .\samples\hello-java -AcceptAndroidSdkLicense
 
-# Your own project (network on, trusted code only)
-.\scripts\build-apk.ps1 -Project C:\path\to\project -AllowNetwork
+# Your own project (dependencies through the registry proxy)
+.\scripts\build-apk.ps1 -Project C:\path\to\project -UseRegistries
 
 # Rebuild the image after changing docker\
 .\scripts\build-apk.ps1 -Project .\samples\hello-java -Rebuild -AcceptAndroidSdkLicense
@@ -55,7 +55,7 @@ CI runs the same test with PowerShell 7 on Linux. It has **not** been run on Win
 | `Docker is not running` | Start Docker Desktop and wait for it |
 | Exit 137 | Out of memory. Give Docker more, or close other apps |
 | Exit 124 | Over 15 minutes. Raise `-TimeoutSeconds` |
-| `No cached version of ...` | The dependency is not in the image. Use `-AllowNetwork` |
+| `No cached version of ...` | The dependency is not in the image. Use `-UseRegistries` |
 | `Failed to find ... android-35` or another SDK version | Only platforms 36 and 37 are installed. Add it to the Dockerfile and use `-Rebuild` |
 | Plugin or Gradle incompatibility | The project needs an older toolchain (see decision 0002) |
 | Checksum `FAILED` while building the image | Corrupt or changed download. Retry, then check the official checksum before editing it |
@@ -63,7 +63,7 @@ CI runs the same test with PowerShell 7 on Linux. It has **not** been run on Win
 ## Limits you should know
 
 - Debug APKs only. Each build makes a new debug key, so a new build will not install over the old one: uninstall first. Milestone 4 fixes this.
-- The work volume has no disk cap, and there is no gVisor yet.
+- Sandbox limits are covered in [Milestone 2](02-sandbox.md).
 
 ## Interview questions
 
