@@ -20,5 +20,13 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       retries: 30
+  # Optional S3-compatible storage: docker compose --profile s3 up -d --wait
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    profiles: ["s3"]
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports: ["127.0.0.1:58333:8333"]
+    volumes: ["./docker/s3-dev.json:/etc/seaweedfs/s3.json:ro", "s3data:/data"]
 volumes:
   pgdata:
+  s3data:
