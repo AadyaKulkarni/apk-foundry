@@ -1,5 +1,7 @@
 # Milestone 3: API, queue, worker and live logs
 
+> Since Milestone 4 a signer must run too. Use the [Milestone 4 guide](04-signing.md) for current commands.
+
 You need Docker Desktop (Engine 28 or newer) and Node 22.12 or newer.
 
 ## Commands (PowerShell)
