@@ -147,7 +147,7 @@ try {
   const bad = await uploadZip(broken);
   await finished(bad);
   assert.equal((await job(bad)).state, 'FAILED');
-  assert.match(await log(bad), /compileDebugJavaWithJavac/);
+  assert.match(await log(bad), /compileReleaseJavaWithJavac/);
   passed('a compile error ends FAILED with the reason in the log');
 
   const doomed = await uploadZip(sample);
