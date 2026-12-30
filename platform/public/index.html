@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apk-foundry</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>apk-foundry</h1>
+    <button id="signout" class="quiet" hidden>Sign out</button>
+  </header>
+  <p id="message" role="alert" hidden></p>
+
+  <form id="signin" hidden>
+    <label>Invite token <input name="token" type="password" autocomplete="current-password" required></label>
+    <button>Sign in</button>
+  </form>
+
+  <div id="app" hidden>
+    <form id="build">
+      <h2>New build</h2>
+      <label>Zip of your project <input name="file" type="file" accept=".zip,application/zip"></label>
+      <p class="or">or a public GitHub repository</p>
+      <label>Address <input name="repo" type="url" placeholder="https://github.com/owner/repo"></label>
+      <label>Branch or tag (optional) <input name="ref" autocapitalize="off"></label>
+      <label>Folder inside the project (optional) <input name="path" autocapitalize="off"></label>
+      <button id="submit">Build APK</button>
+    </form>
+
+    <section id="detail" hidden>
+      <h2 id="title"></h2>
+      <p><span id="state" class="badge"></span> <span id="error"></span></p>
+      <div id="downloads"></div>
+      <button id="cancel" class="quiet" hidden>Cancel build</button>
+      <pre id="log" aria-label="Build log"></pre>
+    </section>
+
+    <section>
+      <h2>Your builds</h2>
+      <ul id="jobs"></ul>
+    </section>
+  </div>
+</main>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

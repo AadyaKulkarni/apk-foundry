@@ -1,0 +1,139 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseTokens } from '../src/config.ts';
+import { archiveUrl } from '../src/github.ts';
+import { findProjectRoot, preflight } from '../src/preflight.ts';
+import { scrubber } from '../src/scrub.ts';
+import { extractZip, LIMITS, safeSegments } from '../src/unzip.ts';
+import { outcome } from '../src/worker.ts';
+import { project, rename, zipOf, type Item } from './zips.ts';
+
+let dir: string;
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'apkf-unit-')); });
+afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+async function extract(zip: Buffer, limits = LIMITS) {
+  await writeFile(join(dir, 'in.zip'), zip);
+  await extractZip(join(dir, 'in.zip'), join(dir, 'out'), limits);
+  return join(dir, 'out');
+}
+
+describe('zip extraction', () => {
+  it('extracts an ordinary project', async () => {
+    const out = await extract(await zipOf(project('ok')));
+    expect(await readFile(join(out, 'demo/behaviour.txt'), 'utf8')).toBe('ok');
+  });
+
+  it('reads the backslash names that Windows PowerShell writes', async () => {
+    const zip = rename(await zipOf([{ name: 'demo/file.txt', content: 'x' }]), 'demo/file.txt', 'demo\\file.txt');
+    expect(await readFile(join(await extract(zip), 'demo/file.txt'), 'utf8')).toBe('x');
+  });
+
+  it.each([
+    ['../escape.txt', 'aa/escape.txt'],
+    ['a/../../e.txt', 'a/bb/cc/e.txt'],
+    ['/etc/evil.txt', 'xetc/evil.txt'],
+    ['..\\escape.txt', 'aaaescape.txt'],
+    ['C:/escape.txt', 'CC/escape.txt'],
+  ])('rejects the path %s', async (bad, placeholder) => {
+    const zip = rename(await zipOf([{ name: placeholder, content: 'x' }]), placeholder, bad);
+    await expect(extract(zip)).rejects.toThrow();
+    expect(await readdir(dir)).not.toContain('escape.txt');
+  });
+
+  it.each(['a//b', 'a/./b', 'nul', 'COM1.txt', 'trailing.', 'what?', 'x/'.repeat(41)])('rejects the name %j', (name) => {
+    expect(() => safeSegments(name)).toThrow();
+  });
+
+  it('rejects symbolic links', async () => {
+    await expect(extract(await zipOf([{ name: 'link', content: '/etc/passwd', mode: 0o120777 }])))
+      .rejects.toThrow('links');
+  });
+
+  it('stops an archive that expands too much', async () => {
+    const bomb = await zipOf([{ name: 'a', content: Buffer.alloc(600_000) }, { name: 'b', content: Buffer.alloc(600_000) }]);
+    expect(bomb.length).toBeLessThan(5_000);
+    await expect(extract(bomb, { ...LIMITS, totalBytes: 1_000_000 })).rejects.toThrow('too much data');
+  });
+
+  it('limits the number and size of files', async () => {
+    const two: Item[] = [{ name: 'a', content: '12345' }, { name: 'b' }];
+    await expect(extract(await zipOf(two), { ...LIMITS, entries: 1 })).rejects.toThrow('too many');
+    await expect(extract(await zipOf(two), { ...LIMITS, fileBytes: 4 })).rejects.toThrow('too large');
+  });
+
+  it('rejects conflicting and non-zip input', async () => {
+    await expect(extract(await zipOf([{ name: 'a', content: 'x' }, { name: 'a/b', content: 'y' }]))).rejects.toThrow('conflicting');
+    await expect(extract(Buffer.from('hello'))).rejects.toThrow('not a readable zip');
+  });
+});
+
+describe('pre-flight check', () => {
+  const check = async (items: Item[], subPath?: string) =>
+    preflight(await findProjectRoot(await extract(await zipOf(items)), subPath));
+
+  it('accepts an Android project inside one top folder', async () => {
+    await expect(check(project('ok'))).resolves.toBeUndefined();
+  });
+
+  it('accepts a chosen folder', async () => {
+    const items = project('ok').map((i) => ({ ...i, name: `repo/samples/${i.name}` }));
+    await expect(check([...items, { name: 'repo/README.md' }], 'samples/demo')).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['not-Gradle', [{ name: 'notes.txt' }], 'not a Gradle project'],
+    ['Expo', [{ name: 'package.json', content: '{"dependencies":{"expo":"1"}}' }], 'Milestone 5'],
+    ['Flet', [{ name: 'requirements.txt', content: 'flet==1.0' }], 'Milestone 5'],
+    ['library-only', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'java' }" }], 'no Android application'],
+    ['old SDK', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'com.android.application' }\nandroid { compileSdkVersion 30 }" }], 'compileSdk 30'],
+    ['comma folder', [{ name: 'a,b/settings.gradle' }], 'comma'],
+  ])('rejects a %s upload', async (_name, items, message) => {
+    await expect(check(items)).rejects.toThrow(message);
+  });
+});
+
+describe('GitHub addresses', () => {
+  it('builds a codeload address', () => {
+    expect(archiveUrl('https://github.com/a/b.git', 'v1.0')).toBe('https://codeload.github.com/a/b/zip/v1.0');
+  });
+
+  it.each(['http://github.com/a/b', 'https://github.com.evil.test/a/b', 'https://user@github.com/a/b',
+    'https://github.com/a/b/../c', 'https://github.com/a/..', 'file:///etc/passwd', 'https://169.254.169.254/a/b',
+  ])('rejects %s', (url) => {
+    expect(() => archiveUrl(url)).toThrow();
+  });
+
+  it.each(['../x', 'a/../../b', '-x', 'a b', 'a?x=1'])('rejects the ref %s', (ref) => {
+    expect(() => archiveUrl('https://github.com/a/b', ref)).toThrow();
+  });
+});
+
+describe('small rules', () => {
+  it('removes secrets from log lines, including multi-line keys', () => {
+    const clean = scrubber();
+    const out = [
+      'password = "s3cretvalue"', 'AKIAABCDEFGHIJKLMNOP', 'https://me:pw123@example.com/x',
+      'Authorization: Bearer abc.def', '-----BEGIN RSA PRIVATE KEY-----', 'MIIEsecretbody',
+      '-----END RSA PRIVATE KEY-----', '> Task :app:compileDebugJavaWithJavac',
+    ].map(clean).join('\n');
+    for (const secret of ['s3cretvalue', 'AKIAABCDEFGHIJKLMNOP', 'pw123', 'abc.def', 'MIIEsecretbody']) {
+      expect(out).not.toContain(secret);
+    }
+    expect(out).toContain('> Task :app:compileDebugJavaWithJavac');
+  });
+
+  it('maps runner exit codes', () => {
+    expect([0, 64, 65, 70, 124, 130, 137].map((c) => (outcome(c) as { state: string }).state))
+      .toEqual(['COMPLETED', 'FAILED', 'FAILED', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'FAILED']);
+    expect(outcome(2)).toBe('retry');
+  });
+
+  it('refuses weak or example tokens', () => {
+    expect(() => parseTokens('me:short')).toThrow();
+    expect(() => parseTokens('me:change-this-to-a-long-random-string')).toThrow();
+    expect(parseTokens('me:0123456789abcdef').get('0123456789abcdef')).toBe('me');
+  });
+});

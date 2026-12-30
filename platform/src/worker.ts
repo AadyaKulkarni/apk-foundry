@@ -1,0 +1,205 @@
+import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Worker } from 'bullmq';
+import type { Config } from './config.ts';
+import { isTerminal, Store, type Artifact, type State } from './db.ts';
+import { Logs } from './logs.ts';
+import { buildQueue, enqueue } from './queue.ts';
+import type { Runner } from './runner.ts';
+import { scrubber } from './scrub.ts';
+
+const MAX_LINES = 20_000;
+
+export const jobDir = (config: Config, id: string) => join(config.dataDir, 'jobs', id);
+// One output folder per attempt, so a leftover process cannot write into a newer one.
+export const outDir = (config: Config, id: string, attempt: number) => join(jobDir(config, id), `out${attempt}`);
+export const containerPrefix = (id: string) => `apkf-${id.replaceAll('-', '')}`;
+
+/** What each runner exit code means for the job. Anything else is our own failure. */
+export function outcome(code: number): { state: State; error?: string } | 'retry' {
+  switch (code) {
+    case 0: return { state: 'COMPLETED' };
+    case 64: return { state: 'FAILED', error: 'the project cannot be built' };
+    case 65: return { state: 'FAILED', error: 'the build failed; see the log' };
+    case 70: return { state: 'FAILED', error: 'the sandbox stopped, usually because the build hit a resource limit' };
+    case 124: return { state: 'TIMED_OUT', error: 'the build took too long' };
+    case 130: return { state: 'CANCELLED' };
+    case 137: return { state: 'FAILED', error: 'the build ran out of memory' };
+    default: return 'retry';
+  }
+}
+
+/** Collects scrubbed log lines and writes them out in batches. */
+function logWriter(logs: Logs, id: string, file: string, hidden: string) {
+  const clean = scrubber();
+  let pending: string[] = [];
+  let count = 0;
+  let chain = Promise.resolve();
+  const flush = () => {
+    const batch = pending;
+    pending = [];
+    if (batch.length) {
+      chain = chain
+        .then(async () => {
+          await appendFile(file, batch.join('\n') + '\n');
+          await logs.append(id, batch);
+        })
+        .catch((error) => console.error('log write:', error.message));
+    }
+    return chain;
+  };
+  const timer = setInterval(flush, 200);
+  return {
+    line(text: string) {
+      count += 1;
+      if (count <= MAX_LINES) pending.push(clean(text.replaceAll(hidden, '[data]')));
+      else if (count === MAX_LINES + 1) pending.push('[log truncated: too many lines]');
+    },
+    async close() {
+      clearInterval(timer);
+      await flush();
+    },
+  };
+}
+
+async function readArtifacts(out: string): Promise<Artifact[]> {
+  const sums = await readFile(join(out, 'SHA256SUMS'), 'utf8').catch(() => '');
+  const artifacts: Artifact[] = [];
+  for (const line of sums.split(/\r?\n/).filter(Boolean)) {
+    const [sha256, name] = line.split(/\s+/);
+    artifacts.push({ name, sha256, size: (await stat(join(out, name))).size });
+  }
+  return artifacts;
+}
+
+export async function startWorker(config: Config, runner: Runner) {
+  const store = new Store(config.databaseUrl);
+  const logs = new Logs(config.redisUrl);
+  const queue = buildQueue(config);
+  await store.migrate();
+
+  /** Ends a job that nothing is working on, and tells anyone watching. */
+  async function abandon(id: string, error: string) {
+    // Its containers would otherwise run forever.
+    await runner.cleanup(containerPrefix(id)).catch((e) => console.error('cleanup:', e.message));
+    const job = await store.get(id);
+    const state = job?.cancel_requested ? 'CANCELLED' : 'FAILED';
+    if (await store.abandon(id, state, state === 'FAILED' ? error : null)) await logs.end(id, state);
+  }
+
+  async function process(id: string): Promise<void> {
+    const job = await store.claim(id, config.maxAttempts);
+    if (!job) {
+      const current = await store.get(id);
+      if (current && !isTerminal(current.state)) await abandon(id, 'the build system gave up after repeated failures');
+      return;
+    }
+    const attempt = job.attempts;
+    const dir = jobDir(config, id);
+    const out = outDir(config, id, attempt);
+    const cancelFile = join(dir, 'cancel');
+    await runner.cleanup(containerPrefix(id));
+    await rm(out, { recursive: true, force: true });
+    await rm(cancelFile, { force: true });
+    await mkdir(out, { recursive: true });
+
+    const writer = logWriter(logs, id, join(dir, 'build.log'), config.dataDir);
+    if (attempt > 1) writer.line(`--- attempt ${attempt} ---`);
+    const watch = setInterval(async () => {
+      try {
+        if ((await store.get(id))?.cancel_requested) await writeFile(cancelFile, '');
+      } catch (error) {
+        console.error('cancel watch:', (error as Error).message);
+      }
+    }, 500);
+
+    let code: number;
+    try {
+      const project = (await readFile(join(dir, 'project'), 'utf8')).trim();
+      code = await runner.run({
+        project: join(dir, 'source', project),
+        out,
+        name: `${containerPrefix(id)}a${attempt}`,
+        cancelFile,
+        onLine: writer.line,
+      });
+    } catch (error) {
+      writer.line(`worker error: ${(error as Error).message}`);
+      code = 2;
+    } finally {
+      clearInterval(watch);
+    }
+
+    // The runner's raw logs are unscrubbed, so they are not kept.
+    await rm(join(out, 'build.log'), { force: true });
+    await rm(join(out, 'egress.log'), { force: true });
+
+    let result = outcome(code);
+    if (result === 'retry') {
+      if ((await store.get(id))?.cancel_requested) {
+        result = { state: 'CANCELLED' };
+      } else if (attempt < config.maxAttempts) {
+        writer.line('the build system had a problem; trying again');
+        await writer.close();
+        await store.requeue(id, attempt);
+        throw new Error(`runner exited ${code}`); // BullMQ schedules the retry
+      } else {
+        result = { state: 'FAILED', error: 'the build system failed repeatedly' };
+      }
+    }
+    let artifacts: Artifact[] = [];
+    if (result.state === 'COMPLETED') {
+      artifacts = await readArtifacts(out);
+      if (artifacts.length === 0) result = { state: 'FAILED', error: 'the build produced no APK' };
+    }
+    await writer.close();
+    if (await store.finish(id, attempt, result.state, { exitCode: code, error: result.error, artifacts })) {
+      await logs.end(id, result.state);
+      await rm(join(dir, 'source'), { recursive: true, force: true });
+    }
+  }
+
+  /** Repairs jobs the queue lost, and removes old files. */
+  async function reconcile() {
+    for (const job of await store.unfinished(config.reconcileMs)) {
+      if (await queue.getJob(job.id)) continue;
+      if (job.attempts >= config.maxAttempts || job.cancel_requested) {
+        await abandon(job.id, 'the build system gave up after repeated failures');
+      } else if (job.state === 'QUEUED' || (await store.requeue(job.id, job.attempts))) {
+        await enqueue(queue, config, job.id);
+      }
+    }
+    const jobsDir = join(config.dataDir, 'jobs');
+    for (const id of await readdir(jobsDir).catch(() => [] as string[])) {
+      const age = Date.now() - (await stat(join(jobsDir, id))).mtimeMs;
+      if (age < config.retentionHours * 3600_000) continue;
+      const job = /^[0-9a-f-]{36}$/.test(id) ? await store.get(id) : undefined;
+      if (!job || isTerminal(job.state)) await rm(join(jobsDir, id), { recursive: true, force: true });
+    }
+  }
+
+  const worker = new Worker<{ id: string }>(config.queueName, (job) => process(job.data.id), {
+    connection: { url: config.redisUrl, maxRetriesPerRequest: null },
+    concurrency: config.concurrency,
+    // A dead worker stops renewing its lock and the job goes back to the queue.
+    lockDuration: config.lockDurationMs,
+    stalledInterval: Math.max(1000, config.lockDurationMs / 2),
+    maxStalledCount: config.maxAttempts,
+  });
+  worker.on('error', (error) => console.error('worker:', error.message));
+
+  const sweep = () => reconcile().catch((error) => console.error('reconcile:', error.message));
+  const timer = setInterval(sweep, config.reconcileMs);
+  await worker.waitUntilReady();
+
+  return {
+    reconcile,
+    async close() {
+      clearInterval(timer);
+      await worker.close();
+      await queue.close();
+      await logs.close();
+      await store.close();
+    },
+  };
+}

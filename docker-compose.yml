@@ -1,0 +1,24 @@
+# Local Postgres and Redis for development. Both listen on this machine only.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: apkf
+      POSTGRES_PASSWORD: apkf
+      POSTGRES_DB: apkf
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "apkf"]
+      interval: 2s
+      retries: 30
+    volumes: ["pgdata:/var/lib/postgresql"]
+  redis:
+    image: redis:8.10-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+volumes:
+  pgdata:

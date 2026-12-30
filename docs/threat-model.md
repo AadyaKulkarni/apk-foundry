@@ -12,7 +12,7 @@ The host, other users' builds, the network around the host, the dependency cache
 
 | Trusted | Not trusted |
 |---|---|
-| Runner script, Docker daemon, egress proxy, image build | Submitted source, everything that runs in the build container, every file and status it reports |
+| API, worker, Postgres, Redis, runner script, Docker daemon, egress proxy, image build | Submitted source, everything that runs in the build container, every file and status it reports |
 
 ## Threats, controls and evidence
 
@@ -31,6 +31,23 @@ Each row marked "attack test" is run by `tests/milestone2.ps1` from inside a rea
 | Exhaust CPU | CPU limit | Configured, **not attack-tested** |
 | Reach the internet, cloud metadata or host services | No network, or a private network with a registry-only proxy | Attack test |
 | Smuggle files out as artifacts | Only regular `.apk` files with plain names are copied, then hash-checked | Attack test |
+
+## The platform (API and worker)
+
+| Threat | Control | Evidence |
+|---|---|---|
+| Zip path traversal, links, zip bombs | Names validated, links refused, real bytes counted against a cap | Unit tests |
+| Commas in a folder name changing Docker mount options | Refused by the API and the runner | Unit test (API) |
+| Making the server fetch internal addresses | Only `https://github.com/owner/repo`, downloaded from a fixed host, no redirects | Unit tests |
+| Reading another user's job | Every route checks the owner and answers 404 | Integration test |
+| Cross-site requests | `SameSite=Strict`, `HttpOnly` cookie and an `Origin` check | Integration test |
+| Flooding the queue | Limit of unfinished builds per user; upload size limit | Integration test |
+| Secrets printed by a build | Common patterns removed before storing; the runner's raw logs are deleted | Unit and integration tests. **Pattern matching misses things** |
+| Script injection from log text | Inserted as text only, plus a Content Security Policy | Code review; **no hostile-log browser test** |
+| Running without gVisor on a network | The API refuses to listen beyond this machine unless overridden | **Not tested** |
+| Guessing tokens | Long tokens; sign-in attempts limited | **Not tested**; bearer requests are not rate limited |
+
+The API serves plain HTTP. Put TLS in front of it before anything but `localhost`, and set `APKF_SECURE_COOKIE=1`.
 
 ## Behaviour differences under gVisor
 

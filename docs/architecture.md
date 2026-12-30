@@ -1,6 +1,6 @@
 # Architecture
 
-This is the target design. So far the build image, runner, sandbox and egress proxy exist; see the [threat model](threat-model.md) for what is enforced today.
+This is the target design. So far the build image, runner, sandbox, egress proxy, API, queue and worker exist. The web app is a single static page served by the API (Next.js is deferred), files are on local disk (object storage and the signer are Milestone 4), and `SIGNING` is not used yet. See the [threat model](threat-model.md) for what is enforced today.
 
 ```mermaid
 flowchart LR
@@ -41,6 +41,7 @@ stateDiagram-v2
   QUEUED --> BUILDING
   QUEUED --> CANCELLED
   BUILDING --> SIGNING
+  BUILDING --> COMPLETED: until the signer exists
   BUILDING --> FAILED
   BUILDING --> TIMED_OUT
   BUILDING --> CANCELLED
