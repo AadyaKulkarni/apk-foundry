@@ -7,6 +7,8 @@ You need Docker Desktop (Engine 28 or newer) and Node 22.12 or newer.
 First time:
 
 ```powershell
+# Lets this window run the scripts and npm; needed in each new window
+Set-ExecutionPolicy -Scope Process RemoteSigned
 cd apk-foundry
 git pull
 docker version --format '{{.Server.Version}}'
@@ -30,11 +32,12 @@ npm run api
 In a second PowerShell window:
 
 ```powershell
+Set-ExecutionPolicy -Scope Process RemoteSigned
 cd apk-foundry\platform
 npm run worker
 ```
 
-Open http://localhost:8080 and sign in with the token.
+Open http://127.0.0.1:8090 and sign in with the token. To use another port, add `APKF_PORT=...` to `.env`.
 
 Tests (with `docker compose up -d` running):
 
@@ -59,7 +62,7 @@ npm run e2e    # real builds, several minutes
 | Real builds end to end, under runc and gVisor | Linux CI |
 | Web page at phone size | Headless Chrome on Linux |
 | Type check, unit tests, script parses in PowerShell 5.1 | Windows CI |
-| The whole platform with Docker Desktop on Windows | **Not tested.** You are the first |
+| Docker Desktop on Windows | One build of `samples/hello-java` from GitHub succeeded (30 December 2026, 181 s). Zip upload, cancel and recovery **not tested** there |
 | Installing the APK on a real phone | **Not tested** |
 
 ## Using it from your phone
@@ -70,6 +73,8 @@ The API listens on your PC only. Do not open it to the network from Windows: the
 
 | You see | Cause and fix |
 |---|---|
+| `running scripts is disabled on this system` | Run the `Set-ExecutionPolicy` line above in that window |
+| Another program's page opens, or `EADDRINUSE` | The port is taken; set `APKF_PORT` in `.env` |
 | `error during connect` from Docker | Docker Desktop is not running |
 | `ECONNREFUSED 127.0.0.1:55432` or `:56379` | Run `docker compose up -d --wait` |
 | `APKF_TOKENS needs name:token pairs` | `.env` is missing or the token is under 16 characters |

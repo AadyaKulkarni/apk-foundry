@@ -44,6 +44,12 @@ async function unsupportedKind(root: string): Promise<string> {
   if (/\bflet\b/.test((await read('requirements.txt')) + (await read('pyproject.toml')))) {
     return 'Flet projects are not supported yet (planned for Milestone 5)';
   }
+  const folders = (await readdir(root, { withFileTypes: true })).filter((i) => i.isDirectory());
+  for (const folder of ['', ...folders.map((f) => f.name)]) {
+    if (await exists(join(root, folder, 'package.json'))) {
+      return 'this looks like a web or Node.js project. apk-foundry builds Android projects and does not wrap websites into apps';
+    }
+  }
   return 'no settings.gradle or settings.gradle.kts found, so this is not a Gradle project';
 }
 

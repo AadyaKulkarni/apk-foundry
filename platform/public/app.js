@@ -4,6 +4,7 @@ const DONE = ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'];
 let current;
 let stream;
 let poll;
+let listTimer;
 
 function say(text) {
   $('#message').textContent = text ?? '';
@@ -23,7 +24,10 @@ function signedIn(yes) {
   $('#signin').hidden = yes;
   $('#app').hidden = !yes;
   $('#signout').hidden = !yes;
-  if (!yes) stream?.close();
+  if (!yes) {
+    stream?.close();
+    clearTimeout(listTimer);
+  }
 }
 
 async function refresh() {
@@ -38,6 +42,11 @@ async function refresh() {
     item.append(button);
     return item;
   }));
+  // Keep the list's states current while anything is still running.
+  clearTimeout(listTimer);
+  if (jobs.some((job) => !DONE.includes(job.state))) {
+    listTimer = setTimeout(() => refresh().catch(() => {}), 3000);
+  }
 }
 
 function show(job) {

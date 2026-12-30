@@ -50,7 +50,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     queueName: env.APKF_QUEUE ?? 'apkf-builds',
     tokens: parseTokens(env.APKF_TOKENS ?? ''),
     host: env.APKF_HOST ?? '127.0.0.1',
-    port: number(env.APKF_PORT, 8080),
+    // Not 8080, which Jenkins, Tomcat and others often hold.
+    port: number(env.APKF_PORT, 8090),
     secureCookie: env.APKF_SECURE_COOKIE === '1',
     cookieSecret: env.APKF_COOKIE_SECRET,
     runtime: env.APKF_RUNTIME ?? '',

@@ -85,6 +85,7 @@ describe('pre-flight check', () => {
 
   it.each([
     ['not-Gradle', [{ name: 'notes.txt' }], 'not a Gradle project'],
+    ['web app', [{ name: 'web/package.json', content: '{"devDependencies":{"vite":"1"}}' }, { name: 'ml/train.py' }], 'does not wrap websites'],
     ['Expo', [{ name: 'package.json', content: '{"dependencies":{"expo":"1"}}' }], 'Milestone 5'],
     ['Flet', [{ name: 'requirements.txt', content: 'flet==1.0' }], 'Milestone 5'],
     ['library-only', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'java' }" }], 'no Android application'],
