@@ -86,6 +86,11 @@ try {
     }
     $logs.WaitForExit(10000) | Out-Null
 
+    # Keep the full log next to the output, for failed builds too.
+    $ErrorActionPreference = "Continue"
+    docker logs $name 2>&1 | ForEach-Object { "$_" } | Set-Content -LiteralPath (Join-Path $outPath "build.log")
+    $ErrorActionPreference = "Stop"
+
     if ($timedOut) {
         $code = 124
     } elseif ((docker inspect -f '{{.State.OOMKilled}}' $name) -eq "true") {

@@ -13,4 +13,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "warmup"
-include(":app")
+// One module per common dependency set: Gradle picks versions per set.
+include(":java", ":kotlin", ":material")

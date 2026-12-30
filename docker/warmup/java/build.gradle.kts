@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.apkfoundry.warmup"
+    namespace = "dev.apkfoundry.warmupjava"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.apkfoundry.warmup"
+        applicationId = "dev.apkfoundry.warmupjava"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
@@ -22,6 +22,4 @@ android {
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
-    implementation("androidx.core:core-ktx:1.20.0")
-    implementation("com.google.android.material:material:1.14.0")
 }
