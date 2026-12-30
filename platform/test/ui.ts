@@ -52,10 +52,13 @@ try {
   await page.getByLabel('Zip of your project').setInputFiles(zip);
   await page.getByRole('button', { name: 'Build APK' }).click();
   await page.locator('#log').getByText('step 5').waitFor();
+  // The list must follow the build, not stay on the state it had when submitted.
+  await page.locator('#jobs').getByText('BUILDING').waitFor();
   await shot('building');
   await page.locator('#state').getByText('COMPLETED').waitFor({ timeout: 30_000 });
   const link = page.getByRole('link', { name: /Download app-debug\.apk/ });
   await link.waitFor();
+  await page.locator('#jobs').getByText('COMPLETED').waitFor();
   await shot('completed');
   const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
   assert.equal(download.suggestedFilename(), 'app-debug.apk');
