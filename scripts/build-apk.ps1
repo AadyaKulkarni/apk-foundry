@@ -35,6 +35,21 @@ function Stop-Setup([string]$Message) {
     exit 2
 }
 
+# Binary-safe copy: PowerShell's own redirection re-encodes the bytes on some hosts.
+# The caller validates both names, so neither can contain spaces or quotes.
+function Copy-ContainerFile([string]$Container, [string]$Source, [string]$Target) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = (Get-Command docker -CommandType Application | Select-Object -First 1).Source
+    $info.Arguments = "exec $Container cat $Source"
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $process = [System.Diagnostics.Process]::Start($info)
+    $stream = [System.IO.File]::Create($Target)
+    try { $process.StandardOutput.BaseStream.CopyTo($stream) } finally { $stream.Dispose() }
+    $process.WaitForExit()
+    return $process.ExitCode
+}
+
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Stop-Setup "Docker is not installed." }
 $engine = docker version --format '{{.Server.Version}}'
 if ($LASTEXITCODE -ne 0) { Stop-Setup "Docker is not running. Start Docker Desktop." }
@@ -166,11 +181,10 @@ try {
             $leaf = $file -replace '^/out/', ''
             if ($leaf -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.apk$') { continue }
             $target = Join-Path $outPath $leaf
-            $copy = Start-Process docker -ArgumentList "exec", $name, "cat", "/out/$leaf" `
-                -RedirectStandardOutput $target -NoNewWindow -Wait -PassThru
+            $exit = Copy-ContainerFile $name "/out/$leaf" $target
             $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
             $expected = "$(docker exec $name sha256sum "/out/$leaf")".Split(' ')[0]
-            if ($copy.ExitCode -ne 0 -or $hash -ne $expected) { Stop-Setup "Copying $leaf out failed." }
+            if ($exit -ne 0 -or $hash -ne $expected) { Stop-Setup "Copying $leaf out failed." }
             $sums += "$hash  $leaf"
         }
         if ($sums.Count -eq 0) {
