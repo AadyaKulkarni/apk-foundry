@@ -1,0 +1,28 @@
+name: benchmark
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["docker/**", ".github/workflows/benchmark.yml"]
+permissions:
+  contents: read
+jobs:
+  cold-vs-cached:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t bench docker
+      - name: Time three builds with and without the dependency cache
+        run: |
+          run() { # $1=label, rest=extra docker args
+            local label=$1; shift
+            for i in 1 2 3; do
+              start=$(date +%s%N)
+              docker run --rm --cpus 2 --memory 4g -e OFFLINE=0 "$@" \
+                --mount type=bind,src="$PWD/samples/hello-java",dst=/input,readonly bench > build.log 2>&1 || { cat build.log; exit 1; }
+              echo "RESULT $label run $i: $(( ($(date +%s%N) - start) / 1000000 )) ms"
+            done
+          }
+          run without-cache -e GRADLE_RO_DEP_CACHE=
+          run with-cache
