@@ -40,7 +40,7 @@ RUN yes | sdkmanager --licenses > /dev/null \
 # Build a throwaway project once so common dependencies are already on disk.
 FROM sdk AS warmup
 COPY warmup /tmp/warmup
-RUN gradle -p /tmp/warmup -g /tmp/gradle-home --no-daemon --console=plain assembleDebug \
+RUN gradle -p /tmp/warmup -g /tmp/gradle-home --no-daemon --console=plain assembleDebug assembleRelease \
  && mkdir -p /opt/dep-cache \
  && cp -a /tmp/gradle-home/caches/modules-2 /opt/dep-cache/ \
  && find /opt/dep-cache -name '*.lock' -delete \

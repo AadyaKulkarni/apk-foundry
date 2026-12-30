@@ -4,9 +4,10 @@ import { Worker } from 'bullmq';
 import type { Config } from './config.ts';
 import { isTerminal, Store, type Artifact, type State } from './db.ts';
 import { Logs } from './logs.ts';
-import { buildQueue, enqueue } from './queue.ts';
+import { buildQueue, enqueue, signQueueName } from './queue.ts';
 import type { Runner } from './runner.ts';
 import { scrubber } from './scrub.ts';
+import { createStorage, unsignedKey } from './storage.ts';
 
 const MAX_LINES = 20_000;
 
@@ -30,7 +31,7 @@ export function outcome(code: number): { state: State; error?: string } | 'retry
 }
 
 /** Collects scrubbed log lines and writes them out in batches. */
-function logWriter(logs: Logs, id: string, file: string, hidden: string) {
+export function logWriter(logs: Logs, id: string, file: string, hidden: string) {
   const clean = scrubber();
   let pending: string[] = [];
   let count = 0;
@@ -76,7 +77,10 @@ export async function startWorker(config: Config, runner: Runner) {
   const store = new Store(config.databaseUrl);
   const logs = new Logs(config.redisUrl);
   const queue = buildQueue(config);
+  const signQueue = buildQueue(config, signQueueName(config));
+  const storage = createStorage(config);
   await store.migrate();
+  await storage.init();
 
   /** Ends a job that nothing is working on, and tells anyone watching. */
   async function abandon(id: string, error: string) {
@@ -91,7 +95,9 @@ export async function startWorker(config: Config, runner: Runner) {
     const job = await store.claim(id, config.maxAttempts);
     if (!job) {
       const current = await store.get(id);
-      if (current && !isTerminal(current.state)) await abandon(id, 'the build system gave up after repeated failures');
+      // Already built: the signer has it, so make sure it is queued there.
+      if (current?.state === 'SIGNING') await enqueue(signQueue, config, id);
+      else if (current && !isTerminal(current.state)) await abandon(id, 'the build system gave up after repeated failures');
       return;
     }
     const attempt = job.attempts;
@@ -147,13 +153,25 @@ export async function startWorker(config: Config, runner: Runner) {
         result = { state: 'FAILED', error: 'the build system failed repeatedly' };
       }
     }
-    let artifacts: Artifact[] = [];
     if (result.state === 'COMPLETED') {
-      artifacts = await readArtifacts(out);
-      if (artifacts.length === 0) result = { state: 'FAILED', error: 'the build produced no APK' };
+      const unsigned = await readArtifacts(out);
+      if (unsigned.length === 0) {
+        result = { state: 'FAILED', error: 'the build produced no APK' };
+      } else {
+        for (const file of unsigned) await storage.put(unsignedKey(id, file.name), join(out, file.name));
+        writer.line('build finished; waiting for the signer');
+        await writer.close();
+        if (await store.toSigning(id, attempt, unsigned)) {
+          await enqueue(signQueue, config, id);
+          await rm(join(dir, 'source'), { recursive: true, force: true });
+          await rm(out, { recursive: true, force: true });
+          return;
+        }
+        result = { state: 'CANCELLED' }; // cancelled between the build and the hand-over
+      }
     }
     await writer.close();
-    if (await store.finish(id, attempt, result.state, { exitCode: code, error: result.error, artifacts })) {
+    if (await store.finish(id, attempt, result.state, { exitCode: code, error: result.error })) {
       await logs.end(id, result.state);
       await rm(join(dir, 'source'), { recursive: true, force: true });
     }
@@ -162,6 +180,15 @@ export async function startWorker(config: Config, runner: Runner) {
   /** Repairs jobs the queue lost, and removes old files. */
   async function reconcile() {
     for (const job of await store.unfinished(config.reconcileMs)) {
+      if (job.state === 'SIGNING') {
+        if (await signQueue.getJob(job.id)) continue;
+        if (job.sign_attempts >= config.maxAttempts || job.cancel_requested) {
+          await abandon(job.id, 'signing failed repeatedly');
+        } else {
+          await enqueue(signQueue, config, job.id);
+        }
+        continue;
+      }
       if (await queue.getJob(job.id)) continue;
       if (job.attempts >= config.maxAttempts || job.cancel_requested) {
         await abandon(job.id, 'the build system gave up after repeated failures');
@@ -174,7 +201,10 @@ export async function startWorker(config: Config, runner: Runner) {
       const age = Date.now() - (await stat(join(jobsDir, id))).mtimeMs;
       if (age < config.retentionHours * 3600_000) continue;
       const job = /^[0-9a-f-]{36}$/.test(id) ? await store.get(id) : undefined;
-      if (!job || isTerminal(job.state)) await rm(join(jobsDir, id), { recursive: true, force: true });
+      if (job && !isTerminal(job.state)) continue;
+      await storage.remove(`unsigned/${id}`);
+      await storage.remove(`signed/${id}`);
+      await rm(join(jobsDir, id), { recursive: true, force: true });
     }
   }
 
@@ -198,6 +228,8 @@ export async function startWorker(config: Config, runner: Runner) {
       clearInterval(timer);
       await worker.close();
       await queue.close();
+      await signQueue.close();
+      storage.close();
       await logs.close();
       await store.close();
     },

@@ -37,9 +37,9 @@ jobs:
         run: |
           docker version --format 'docker {{.Server.Version}}'
           start=$(date +%s)
-          docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t apk-foundry/android-builder:m2 docker
+          docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t apk-foundry/android-builder:m4 docker
           echo "image build: $(( $(date +%s) - start ))s"
-          docker build -t apk-foundry/egress-proxy:m2 docker/proxy
+          docker build -t apk-foundry/egress-proxy:m4 docker/proxy
       - name: Milestone 1 tests
         shell: pwsh
         run: ./tests/milestone1.ps1 -Runtime ${{ matrix.runtime == 'runsc' && 'runsc' || 'runc' }}

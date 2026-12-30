@@ -8,6 +8,20 @@ export const isTerminal = (state: State) => (TERMINAL as readonly string[]).incl
 
 export interface Artifact { name: string; size: number; sha256: string }
 
+/** What the signer read from the finished APK. */
+export interface ApkInfo {
+  package: string;
+  versionCode: string;
+  versionName: string;
+  minSdk: string;
+  targetSdk: string;
+  permissions: string[];
+  debuggable: boolean;
+}
+export type SignedArtifact = Artifact & ApkInfo & { certSha256: string };
+
+export interface KeyRecord { alias: string; keystore: Buffer; password: Buffer; cert_sha256: string }
+
 export interface Job {
   id: string;
   owner: string;
@@ -15,9 +29,11 @@ export interface Job {
   source: string;
   attempts: number;
   cancel_requested: boolean;
+  sign_attempts: number;
   exit_code: number | null;
   error: string | null;
-  artifacts: Artifact[];
+  /** Unsigned files while SIGNING; signed ones once COMPLETED. */
+  artifacts: (Artifact | SignedArtifact)[];
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
@@ -40,6 +56,18 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS jobs_owner_created ON jobs (owner, created_at DESC);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS sign_attempts int NOT NULL DEFAULT 0;
+-- One key per user and package name, so that app updates install. Keystore and password are encrypted.
+CREATE TABLE IF NOT EXISTS signing_keys (
+  owner text NOT NULL,
+  package text NOT NULL,
+  alias text NOT NULL,
+  keystore bytea NOT NULL,
+  password bytea NOT NULL,
+  cert_sha256 text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner, package)
+);
 `;
 
 export class Store {
@@ -117,6 +145,47 @@ export class Store {
         WHERE id=$1 AND attempts=$2 AND state IN ('BUILDING','SIGNING')`,
       [id, attempt, state, result.exitCode ?? null, result.error ?? null, JSON.stringify(result.artifacts ?? [])]);
     return rowCount === 1;
+  }
+
+  /** Hands a built job to the signer. */
+  async toSigning(id: string, attempt: number, unsigned: Artifact[]): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE jobs SET state='SIGNING', artifacts=$3
+        WHERE id=$1 AND attempts=$2 AND state='BUILDING' AND NOT cancel_requested`,
+      [id, attempt, JSON.stringify(unsigned)]);
+    return rowCount === 1;
+  }
+
+  async claimSign(id: string, maxAttempts: number): Promise<Job | undefined> {
+    return (await this.pool.query(
+      `UPDATE jobs SET sign_attempts=sign_attempts+1
+        WHERE id=$1 AND state='SIGNING' AND sign_attempts < $2 RETURNING *`, [id, maxAttempts])).rows[0];
+  }
+
+  /** COMPLETED, unless the owner asked to cancel in the meantime. */
+  async complete(id: string, attempt: number, artifacts: SignedArtifact[]): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE jobs SET state='COMPLETED', exit_code=0, artifacts=$3, finished_at=now()
+        WHERE id=$1 AND attempts=$2 AND state='SIGNING' AND NOT cancel_requested`,
+      [id, attempt, JSON.stringify(artifacts)]);
+    return rowCount === 1;
+  }
+
+  async getKey(owner: string, packageName: string): Promise<KeyRecord | undefined> {
+    return (await this.pool.query('SELECT * FROM signing_keys WHERE owner=$1 AND package=$2', [owner, packageName])).rows[0];
+  }
+
+  /** Keeps the existing key if there is one: replacing it would break app updates. */
+  async addKey(owner: string, packageName: string, key: KeyRecord): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `INSERT INTO signing_keys (owner, package, alias, keystore, password, cert_sha256)
+       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+      [owner, packageName, key.alias, key.keystore, key.password, key.cert_sha256]);
+    return rowCount === 1;
+  }
+
+  async listKeys(): Promise<{ owner: string; package: string; cert_sha256: string; created_at: Date }[]> {
+    return (await this.pool.query('SELECT owner, package, cert_sha256, created_at FROM signing_keys ORDER BY 1, 2')).rows;
   }
 
   async requeue(id: string, attempt: number): Promise<boolean> {

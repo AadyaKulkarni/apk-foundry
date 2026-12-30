@@ -11,9 +11,12 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "tsx test/e2e.ts",
-    "ui": "tsx test/ui.ts"
+    "ui": "tsx test/ui.ts",
+    "signer": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.signer src/signer-main.ts",
+    "keys": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.signer src/keys-cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1199.0",
     "@fastify/cookie": "^11.1.6",
     "@fastify/multipart": "^10.1.10",
     "@fastify/static": "^11.0.0",

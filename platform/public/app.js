@@ -58,9 +58,18 @@ function show(job) {
     const link = document.createElement('a');
     link.href = `/api/jobs/${job.id}/artifacts/${encodeURIComponent(artifact.name)}`;
     link.textContent = `Download ${artifact.name} (${(artifact.size / 1048576).toFixed(1)} MB)`;
-    const hash = document.createElement('small');
-    hash.textContent = `SHA-256 ${artifact.sha256}`;
-    link.append(hash);
+    const report = [
+      `${artifact.package} version ${artifact.versionName} (${artifact.versionCode})`,
+      `Android API ${artifact.minSdk} or newer, targets ${artifact.targetSdk}${artifact.debuggable ? ', DEBUGGABLE' : ''}`,
+      `Permissions: ${artifact.permissions.map((p) => p.replace('android.permission.', '')).join(', ') || 'none'}`,
+      `SHA-256 ${artifact.sha256}`,
+      `Certificate ${artifact.certSha256}`,
+    ];
+    link.append(...report.map((text) => {
+      const line = document.createElement('small');
+      line.textContent = text;
+      return line;
+    }));
     return link;
   }));
 }

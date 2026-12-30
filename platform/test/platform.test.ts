@@ -1,6 +1,6 @@
 // API, queue and worker against real Redis and Postgres (docker compose up -d).
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,15 +10,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/api.ts';
 import { loadConfig, type Config } from '../src/config.ts';
 import { Store } from '../src/db.ts';
-import { buildQueue } from '../src/queue.ts';
+import { buildQueue, enqueue, signQueueName } from '../src/queue.ts';
+import { startSigner } from '../src/signer.ts';
 import { startWorker } from '../src/worker.ts';
-import { APK, fakeRunner } from './fake.ts';
+import { DEFAULT_PACKAGE, fakeApkTool, fakeRunner } from './fake.ts';
+import { testDatabaseUrl } from './testdb.ts';
 import { project, zipOf } from './zips.ts';
 
 const ALICE = 'alice-token-0123456789';
 const BOB = 'bob-token-0123456789ab';
 const env = {
   ...process.env,
+  DATABASE_URL: await testDatabaseUrl(),
   APKF_TOKENS: `alice:${ALICE},bob:${BOB}`,
   APKF_QUEUE: `apkf-test-${randomUUID().slice(0, 8)}`,
   APKF_DATA_DIR: await mkdtemp(join(tmpdir(), 'apkf-it-')),
@@ -28,28 +31,40 @@ const config: Config = { ...loadConfig(env), lockDurationMs: 2000, reconcileMs: 
 let app: Awaited<ReturnType<typeof buildApp>>;
 let base: string;
 let worker: Awaited<ReturnType<typeof startWorker>> | undefined;
+let signer: Awaited<ReturnType<typeof startSigner>> | undefined;
+const masterKey = randomBytes(32);
 const store = new Store(config.databaseUrl);
 
 beforeAll(async () => {
   app = await buildApp(config);
   base = await app.listen({ host: '127.0.0.1', port: 0 });
 });
-beforeEach(async () => {
-  await worker?.close();
-  worker = undefined;
-  const queue = buildQueue(config);
+async function emptyQueue(name = config.queueName) {
+  const queue = buildQueue(config, name);
   await queue.obliterate({ force: true });
   await queue.close();
+}
+beforeEach(async () => {
+  await worker?.close();
+  await signer?.close();
+  worker = undefined;
+  signer = undefined;
+  await emptyQueue();
+  await emptyQueue(signQueueName(config));
   await store.pool.query('DELETE FROM jobs');
+  await store.pool.query('DELETE FROM signing_keys');
 });
 afterAll(async () => {
   await worker?.close();
+  await signer?.close();
   await app.close();
   await store.close();
   await rm(config.dataDir, { recursive: true, force: true });
 });
 
-const startFake = async () => { worker = await startWorker(config, fakeRunner); };
+const startBuilder = async () => { worker = await startWorker(config, fakeRunner); };
+const startSigning = async () => { signer = await startSigner(config, fakeApkTool, masterKey); };
+const startFake = async () => { await startSigning(); await startBuilder(); };
 const as = (token: string) => ({ Authorization: `Bearer ${token}` });
 const call = (path: string, token = ALICE, init: RequestInit = {}) =>
   fetch(base + path, { ...init, headers: { ...as(token), ...init.headers } });
@@ -68,7 +83,8 @@ async function submit(behaviour: string): Promise<string> {
 async function waitFor(id: string, state: string, ms = 20_000) {
   for (const end = Date.now() + ms; ;) {
     const job = (await (await call(`/api/jobs/${id}`)).json()) as
-      { state: string; attempts: number; error: string | null; artifacts: { name: string }[] };
+      { state: string; attempts: number; error: string | null;
+        artifacts: { name: string; package: string; certSha256: string }[] };
     if (job.state === state) return job;
     if (Date.now() > end) throw new Error(`job is ${job.state}, expected ${state}`);
     await sleep(100);
@@ -105,7 +121,7 @@ describe('access', () => {
 
   it('hides one user\'s jobs from another', async () => {
     const id = await submit('ok');
-    for (const path of ['', '/log', '/events', '/artifacts/app-debug.apk']) {
+    for (const path of ['', '/log', '/events', '/artifacts/app-release.apk']) {
       expect((await call(`/api/jobs/${id}${path}`, BOB)).status).toBe(404);
     }
     expect((await call(`/api/jobs/${id}/cancel`, BOB, { method: 'POST' })).status).toBe(404);
@@ -149,14 +165,17 @@ describe('access', () => {
 });
 
 describe('builds', () => {
-  it('runs a build, streams its log and serves the APK', async () => {
+  it('runs a build, streams its log and serves the signed APK', async () => {
     await startFake();
     const id = await submit('ok');
     const seen = await events(id);
-    expect(seen.map((e) => e.data)).toEqual(['fake build: ok', 'BUILD SUCCESSFUL', 'COMPLETED']);
+    expect(seen.map((e) => e.data)).toEqual(['fake build: ok', 'BUILD SUCCESSFUL',
+      'build finished; waiting for the signer', expect.stringMatching(/^signed app-release\.apk/), 'COMPLETED']);
     const job = await waitFor(id, 'COMPLETED');
+    expect(job.artifacts).toEqual([expect.objectContaining({ name: 'app-release.apk', package: DEFAULT_PACKAGE })]);
     const apk = await call(`/api/jobs/${id}/artifacts/${job.artifacts[0].name}`);
-    expect(Buffer.from(await apk.arrayBuffer())).toEqual(APK);
+    expect(await apk.text()).toBe(`apk:${DEFAULT_PACKAGE}\nsigned with ${job.artifacts[0].certSha256}`);
+    expect((await call(`/api/jobs/${id}/artifacts/app-release-unsigned.apk`)).status).toBe(404);
     expect(await (await call(`/api/jobs/${id}/log`)).text()).toContain('BUILD SUCCESSFUL');
     expect((await call(`/api/jobs/${id}/artifacts/SHA256SUMS`)).status).toBe(404);
   });
@@ -213,9 +232,7 @@ describe('builds', () => {
 describe('recovery', () => {
   it('rebuilds a queued job after the queue loses it', async () => {
     const id = await submit('ok');
-    const queue = buildQueue(config);
-    await queue.obliterate({ force: true });
-    await queue.close();
+    await emptyQueue();
     await startFake();
     await waitFor(id, 'COMPLETED');
   });
@@ -227,6 +244,7 @@ describe('recovery', () => {
       child.stdout!.on('data', (text) => String(text).includes('ready') && resolve(child));
       child.on('error', reject);
     });
+    await startSigning();
     const first = await start();
     const id = await submit('hang-first');
     await waitFor(id, 'BUILDING');
@@ -238,5 +256,80 @@ describe('recovery', () => {
     } finally {
       second.kill('SIGKILL');
     }
+  });
+});
+
+describe('signing', () => {
+  const certificate = async (behaviour: string, token = ALICE) => {
+    const response = await upload(behaviour, token);
+    const { id } = (await response.json()) as { id: string };
+    for (const end = Date.now() + 20_000; ;) {
+      const job = (await (await call(`/api/jobs/${id}`, token)).json()) as { state: string; artifacts: { certSha256: string }[] };
+      if (job.state === 'COMPLETED') return job.artifacts[0].certSha256;
+      if (Date.now() > end) throw new Error(`job is ${job.state}`);
+      await sleep(100);
+    }
+  };
+
+  it('reuses one key per user and package, so updates install', async () => {
+    await startFake();
+    const first = await certificate('ok');
+    expect(await certificate('ok')).toBe(first);
+    expect(await certificate('pkg:com.example.other')).not.toBe(first);
+    expect(await certificate('ok', BOB)).not.toBe(first);
+    const { rows } = await store.pool.query('SELECT keystore, password FROM signing_keys');
+    expect(rows).toHaveLength(3);
+    for (const row of rows) expect(row.keystore.toString('latin1')).not.toContain('fake key');
+  });
+
+  it('cannot use stored keys with a different master key', async () => {
+    await startFake();
+    await certificate('ok');
+    await signer!.close();
+    signer = await startSigner(config, fakeApkTool, randomBytes(32));
+    const job = await waitFor(await submit('ok'), 'FAILED', 30_000);
+    expect(job.error).toContain('signing key');
+  });
+
+  it('holds a built job until the signer runs, and offers nothing before', async () => {
+    await startBuilder();
+    const id = await submit('ok');
+    expect((await waitFor(id, 'SIGNING')).artifacts).toEqual([]);
+    expect((await call(`/api/jobs/${id}/artifacts/app-release-unsigned.apk`)).status).toBe(404);
+    // A build message delivered again must not disturb a job that is being signed.
+    const queue = buildQueue(config);
+    await enqueue(queue, config, id);
+    await sleep(1000);
+    await queue.close();
+    expect((await waitFor(id, 'SIGNING')).attempts).toBe(1);
+    await startSigning();
+    await waitFor(id, 'COMPLETED');
+  });
+
+  it('cancels a job that is waiting to be signed', async () => {
+    await startBuilder();
+    const id = await submit('ok');
+    await waitFor(id, 'SIGNING');
+    await call(`/api/jobs/${id}/cancel`, ALICE, { method: 'POST' });
+    await startSigning();
+    await waitFor(id, 'CANCELLED');
+  });
+
+  it('queues the signing again if the queue loses it', async () => {
+    await startBuilder();
+    const id = await submit('ok');
+    await waitFor(id, 'SIGNING');
+    await emptyQueue(signQueueName(config));
+    await startSigning();
+    await waitFor(id, 'COMPLETED');
+  });
+
+  it.each([
+    ['bad-apk', 'FAILED'],
+    ['pkg:com.sign.flaky', 'COMPLETED'],
+    ['pkg:com.sign.broken', 'FAILED'],
+  ])('a "%s" signing ends %s', async (behaviour, state) => {
+    await startFake();
+    await waitFor(await submit(behaviour), state, 30_000);
   });
 });

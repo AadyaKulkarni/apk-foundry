@@ -24,11 +24,12 @@ param(
     [string]$Runtime = "",
     [switch]$Quiet,
     [ValidatePattern('^apkf-[a-z0-9]+$')][string]$JobName,
+    [ValidateSet("debug", "release")][string]$Variant = "debug",
     [string]$CancelFile = "",
     [switch]$AcceptAndroidSdkLicense,
     [switch]$Rebuild,
-    [string]$Image = "apk-foundry/android-builder:m2",
-    [string]$ProxyImage = "apk-foundry/egress-proxy:m2"
+    [string]$Image = "apk-foundry/android-builder:m4",
+    [string]$ProxyImage = "apk-foundry/egress-proxy:m4"
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,7 +96,7 @@ $dockerArgs = @(
     "--tmpfs", "/home/builder:$owned,exec,size=$HomeSize",
     "--tmpfs", "/out:$owned,noexec,size=512m",
     "--mount", "type=bind,src=$projectPath,dst=/input,readonly",
-    "-e", "HOLD=1"
+    "-e", "HOLD=1", "-e", "VARIANT=$Variant"
 )
 if ($Runtime) { $dockerArgs += @("--runtime", $Runtime) }
 if ($Runtime -ne "runsc") {

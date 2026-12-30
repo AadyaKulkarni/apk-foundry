@@ -48,16 +48,25 @@ systemProp.https.proxyPort=3128
 PROPS
 fi
 
+# release APKs come out unsigned; the signer adds the signature outside the sandbox.
+case ${VARIANT:-debug} in
+  debug) task=assembleDebug ;;
+  release) task=assembleRelease ;;
+  *) fail "unknown build variant" 64 ;;
+esac
+
 args=(-p "$WORK" --no-daemon --console=plain)
 [[ ${OFFLINE:-1} == 1 ]] && args+=(--offline)
 
 # The submitted Gradle wrapper is deliberately ignored (docs/decisions/0002).
-gradle "${args[@]}" assembleDebug || fail "Gradle build failed" 65
+gradle "${args[@]}" "$task" || fail "Gradle build failed" 65
 
 mapfile -t apks < <(find "$WORK" -type f -path '*/build/outputs/apk/*' -name '*.apk')
 (( ${#apks[@]} > 0 )) || fail "build succeeded but produced no APK" 65
 
 for apk in "${apks[@]}"; do
-  "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" || fail "APK signature check failed" 65
+  if [[ $task == assembleDebug ]]; then
+    "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" || fail "APK signature check failed" 65
+  fi
   cp "$apk" "$OUT/"
 done
