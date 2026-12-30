@@ -28,14 +28,15 @@ CI does both on Linux, under plain Docker and under gVisor. Neither has been run
 
 ## Measured build times
 
-GitHub `ubuntu-24.04` runners, sample apps, offline cache.
+Sample Java app, offline, on GitHub `ubuntu-24.04` runners.
 
-| Runtime | Seen across CI runs |
-|---|---|
-| runc | 59 to 81 s |
-| gVisor | 100 to 178 s |
+| CI run | runc | gVisor |
+|---|---|---|
+| 1 | 60 s | 169 s |
+| 2 | 63 s | 104 s |
+| 3 | 94 s | 100 s |
 
-The spread is large between runs, so treat these as rough. Speeding up gVisor is future work.
+The two runtimes ran on different machines and the spread is large, so this does **not** establish what gVisor costs. A fair comparison needs both on the same machine, repeated; that is Milestone 6 work.
 
 ## Likely errors
 
