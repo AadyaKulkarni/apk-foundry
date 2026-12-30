@@ -63,7 +63,7 @@ try {
     try {
         $port = $listener.LocalEndpoint.Port
         $dir = New-Attack "network-registries"
-        Set-Content (Join-Path $dir "host-port") "$port"
+        [IO.File]::WriteAllText((Join-Path $dir "host-port"), "$port")
         $lines = Invoke-Attack "network-registries" $dir 65 @{ UseRegistries = $true }
         Assert-Results $lines 9 "network-registries"
         if ($IsLinux) {

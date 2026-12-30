@@ -1,6 +1,6 @@
 # Architecture
 
-This is the target design. Only the build image and runner exist so far.
+This is the target design. So far the build image, runner, sandbox and egress proxy exist; see the [threat model](threat-model.md) for what is enforced today.
 
 ```mermaid
 flowchart LR
@@ -63,20 +63,6 @@ stateDiagram-v2
 | TypeScript API | Go | One language across web and API |
 | SeaweedFS locally, Cloudflare R2 when deployed | MinIO | MinIO's community repository was archived in April 2026 |
 | Signer as a separate service | Signing in the build container | Untrusted code must never be able to read a key |
-
-## Threats to design against
-
-| Threat | Control | Milestone |
-|---|---|---|
-| Container escape | gVisor, no capabilities, non-root | 1 partial, 2 |
-| CPU, memory, process, time exhaustion | Limits and host-side timeout | 1 |
-| Disk exhaustion | Size-capped work volume | 2 |
-| Data exfiltration | No network, then egress allow-list | 1 partial, 2 |
-| Cache poisoning | Root-owned read-only dependency cache | 1 |
-| Zip-slip and zip bombs | Checked extraction | 3 |
-| Symlink tricks in build output | Accept regular files only | 2 |
-| Key theft | Separate signer, keys encrypted at rest | 4 |
-| Secrets in logs or LLM prompts | Scrub before storing and sending | 3, 6 |
 
 ## Android developer verification
 
