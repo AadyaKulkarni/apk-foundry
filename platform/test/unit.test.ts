@@ -26,6 +26,11 @@ describe('zip extraction', () => {
     expect(await readFile(join(out, 'demo/behaviour.txt'), 'utf8')).toBe('ok');
   });
 
+  it('reads the backslash names that Windows PowerShell writes', async () => {
+    const zip = rename(await zipOf([{ name: 'demo/file.txt', content: 'x' }]), 'demo/file.txt', 'demo\\file.txt');
+    expect(await readFile(join(await extract(zip), 'demo/file.txt'), 'utf8')).toBe('x');
+  });
+
   it.each([
     ['../escape.txt', 'aa/escape.txt'],
     ['a/../../e.txt', 'a/bb/cc/e.txt'],

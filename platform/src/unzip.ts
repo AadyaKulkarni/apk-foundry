@@ -25,7 +25,9 @@ export function safeSegments(name: string): string[] {
 
 export async function extractZip(zipPath: string, target: string, limits: Limits = LIMITS): Promise<void> {
   const zip = await new Promise<yauzl.ZipFile>((resolve, reject) => {
-    yauzl.open(zipPath, { lazyEntries: true, strictFileNames: true, autoClose: true },
+    // Windows PowerShell writes backslashes, so yauzl is left to turn them into
+    // slashes. It then rejects absolute and '..' paths, and safeSegments checks the rest.
+    yauzl.open(zipPath, { lazyEntries: true, autoClose: true },
       (error, file) => (error ? reject(new UploadError('not a readable zip file')) : resolve(file)));
   });
 
