@@ -3,7 +3,10 @@
 "Done when" test for Milestone 1: offline builds, a networked build and expected failures.
 #>
 [CmdletBinding()]
-param([switch]$AcceptAndroidSdkLicense)
+param(
+    [switch]$AcceptAndroidSdkLicense,
+    [string]$Runtime = ""
+)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -13,7 +16,7 @@ $script:failures = 0
 
 function Test-Build([string]$Label, [int]$Expected, [hashtable]$Params) {
     Write-Host "`n=== $Label (expect exit $Expected)"
-    & $build @Params -AcceptAndroidSdkLicense:$AcceptAndroidSdkLicense
+    & $build @Params -Runtime $Runtime -AcceptAndroidSdkLicense:$AcceptAndroidSdkLicense
     $actual = $LASTEXITCODE
     if ($actual -ne $Expected) {
         Write-Host "FAIL: $Label returned $actual"
@@ -48,8 +51,8 @@ try {
     $extra = Join-Path $temp "extra"
     Copy-Item -Recurse (Join-Path $root "samples/hello-java") $extra
     Add-Content (Join-Path $extra "app/build.gradle.kts") 'dependencies { implementation("com.google.code.gson:gson:2.13.1") }'
-    Test-Build "uncached dependency, network off" 65 @{ Project = $extra; Out = (Join-Path $temp "o4") }
-    Test-Build "uncached dependency, network on" 0 @{ Project = $extra; Out = (Join-Path $temp "o5"); AllowNetwork = $true }
+    Test-Build "uncached dependency, no network" 65 @{ Project = $extra; Out = (Join-Path $temp "o4") }
+    Test-Build "uncached dependency, registries only" 0 @{ Project = $extra; Out = (Join-Path $temp "o5"); UseRegistries = $true }
 
     Test-Build "timeout" 124 @{ Project = (Join-Path $root "samples/hello-java"); Out = (Join-Path $temp "o3"); TimeoutSeconds = 3 }
 } finally {

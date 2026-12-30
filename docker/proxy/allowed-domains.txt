@@ -1,0 +1,6 @@
+dl.google.com
+maven.google.com
+repo.maven.apache.org
+repo1.maven.org
+plugins.gradle.org
+plugins-artifacts.gradle.org

@@ -6,6 +6,17 @@ set -Eeuo pipefail
 INPUT=/input
 WORK=/work/project
 OUT=/out
+STATUS=/tmp/apkf.status
+
+# The work directories live in memory and vanish when the container stops. With
+# HOLD=1 the container stays up after finishing so the runner can read results.
+finish() {
+  local code=$?
+  echo "$code" > "$STATUS"
+  if [[ ${HOLD:-0} == 1 ]]; then exec sleep infinity; fi
+  exit "$code"
+}
+trap finish EXIT
 
 fail() { echo "error: $1" >&2; exit "$2"; }
 
@@ -28,6 +39,15 @@ kotlin.compiler.execution.strategy=in-process
 android.builder.sdkDownload=false
 PROPS
 
+if [[ -n ${PROXY_HOST:-} ]]; then
+  cat >> "$GRADLE_USER_HOME/gradle.properties" <<PROPS
+systemProp.http.proxyHost=$PROXY_HOST
+systemProp.http.proxyPort=3128
+systemProp.https.proxyHost=$PROXY_HOST
+systemProp.https.proxyPort=3128
+PROPS
+fi
+
 args=(-p "$WORK" --no-daemon --console=plain)
 [[ ${OFFLINE:-1} == 1 ]] && args+=(--offline)
 
@@ -41,4 +61,3 @@ for apk in "${apks[@]}"; do
   "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" || fail "APK signature check failed" 65
   cp "$apk" "$OUT/"
 done
-(cd "$OUT" && sha256sum -- *.apk | tee SHA256SUMS)

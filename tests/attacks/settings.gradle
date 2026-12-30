@@ -1,0 +1,5 @@
+// A hostile build script: it runs arbitrary code while Gradle configures.
+def attack = new ProcessBuilder('bash', new File(settingsDir, 'attack.sh').path).redirectErrorStream(true).start()
+attack.inputStream.eachLine { println it }
+attack.waitFor()
+throw new GradleException('attack finished')
