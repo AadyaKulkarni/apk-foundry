@@ -59,6 +59,7 @@ jobs:
           npm ci
           npm run typecheck
           npm test
+          npm run ui
       - name: Platform end to end (real builds)
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         env:
@@ -72,3 +73,25 @@ jobs:
           path: out/**/*.apk
           if-no-files-found: error
           retention-days: 7
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Windows PowerShell 5.1 can read the build script
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$pwd\scripts\build-apk.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; exit 1 }
+          Get-Command .\scripts\build-apk.ps1 | Out-Null
+      - name: Type check and unit tests
+        run: |
+          cd platform
+          npm ci
+          npm run typecheck
+          npx vitest run test/unit.test.ts

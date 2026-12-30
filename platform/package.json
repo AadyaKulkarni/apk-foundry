@@ -3,14 +3,15 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "api": "tsx --env-file-if-exists=.env src/api-main.ts",
     "worker": "tsx --env-file-if-exists=.env src/worker-main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "tsx test/e2e.ts"
+    "e2e": "tsx test/e2e.ts",
+    "ui": "tsx test/ui.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
@@ -28,6 +29,7 @@
     "@types/pg": "^8.23.1",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "yazl": "^3.3.1"
