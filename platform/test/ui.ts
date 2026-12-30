@@ -30,7 +30,7 @@ try {
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {
     // The first visit is signed out, so one 401 is expected.
-    if (message.type() === 'error' && !message.text().includes('401')) problems.push(message.text());
+    if (message.type() === 'error' && !message.text().includes('401')) problems.push(`${message.text()} ${message.location().url}`);
   });
   const shot = async (name: string) => {
     if (process.env.APKF_SHOTS) await page.screenshot({ path: join(process.env.APKF_SHOTS, `${name}.png`), fullPage: true });
