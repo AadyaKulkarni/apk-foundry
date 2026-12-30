@@ -5,7 +5,7 @@ Builds a debug APK from an Android/Gradle project inside a sandboxed container.
 The build has no network unless -UseRegistries is given, which routes it through
 a proxy that only reaches package registries. -Runtime runsc adds gVisor.
 Exit codes: 0 ok, 2 setup problem, 64 unbuildable input, 65 build failed,
-124 timed out, 137 out of memory.
+70 the sandbox itself died, 124 timed out, 137 out of memory.
 .EXAMPLE
 .\scripts\build-apk.ps1 -Project .\samples\hello-java -AcceptAndroidSdkLicense
 #>
@@ -165,8 +165,10 @@ try {
     } elseif ((docker inspect -f '{{.State.OOMKilled}}' $name) -eq "true") {
         $code = 137
     } else {
-        $code = [int](docker inspect -f '{{.State.ExitCode}}' $name)
-        if ($code -eq 0) { $code = 65 }
+        # The container ended without reporting a result: the sandbox went down with the build.
+        $died = [int](docker inspect -f '{{.State.ExitCode}}' $name)
+        Write-Host "error: the sandbox died (container exit code $died)"
+        $code = if ($died -eq 137) { 137 } else { 70 }
     }
 
     # Keep the log next to the output, for failed builds too.

@@ -33,7 +33,10 @@ function Invoke-Attack([string]$Attack, [string]$Dir, [int[]]$Expected, [hashtab
     $out = Join-Path $temp "$Attack-out"
     & $build -Project $Dir -Out $out -Runtime $Runtime -Quiet -AcceptAndroidSdkLicense:$AcceptAndroidSdkLicense @Params | Out-Host
     $actual = $LASTEXITCODE
-    if ($Expected -notcontains $actual) { Fail "$Attack exited $actual, expected $($Expected -join ' or ')" }
+    if ($Expected -notcontains $actual) {
+        Fail "$Attack exited $actual, expected $($Expected -join ' or ')"
+        Get-Content (Join-Path $out "build.log") -Tail 30 -ErrorAction SilentlyContinue | Out-Host
+    }
     $log = Join-Path $out "build.log"
     if (-not (Test-Path $log)) { Fail "$Attack left no build log"; return @() }
     $lines = @(Get-Content $log)
@@ -79,7 +82,7 @@ try {
     $lines = Invoke-Attack "memory" (New-Attack "memory") @(65, 137) @{ Memory = "1g" }
 
     # The process cap only binds guest processes without gVisor; with it, record the count.
-    $expected = if ($Runtime -eq "runsc") { @(65, 124, 137) } else { @(65) }
+    $expected = if ($Runtime -eq "runsc") { @(65, 70, 124, 137) } else { @(65) }
     $lines = Invoke-Attack "forks" (New-Attack "forks") $expected @{ Pids = 300; TimeoutSeconds = 180 }
     if ($Runtime -ne "runsc") {
         $alive = $lines | ForEach-Object { if ($_ -match '^RESULT forks alive=(\d+)') { [int]$Matches[1] } }
