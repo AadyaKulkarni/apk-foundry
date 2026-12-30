@@ -1,0 +1,32 @@
+name: probe
+on: { push: { branches: [probe/versions] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Android SDK packages
+        run: |
+          curl -fsSL https://dl.google.com/android/repository/repository2-3.xml -o repo.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          r = ET.parse('repo.xml').getroot()
+          for p in r.findall('remotePackage'):
+              path = p.get('path'); ch = p.find('channelRef').get('ref')
+              if ch != 'channel-0': continue
+              if path.startswith('cmdline-tools;') or path == 'platform-tools' or path.startswith(('platforms;android-36','platforms;android-37','build-tools;36','build-tools;37')):
+                  for a in p.find('archives').findall('archive'):
+                      if a.findtext('host-os') in (None, 'linux'):
+                          c = a.find('complete')
+                          ck = c.find('checksum')
+                          print(path, c.findtext('url'), ck.get('type', 'sha1'), ck.text)
+          PY
+      - name: Library versions
+        run: |
+          for a in androidx/appcompat/appcompat androidx/core/core-ktx androidx/activity/activity-ktx com/google/android/material/material com/android/tools/build/gradle; do
+            echo "== $a: $(curl -fsSL https://dl.google.com/dl/android/maven2/$a/maven-metadata.xml | grep -o '<version>[^<]*' | cut -d'>' -f2 | grep -Ev 'alpha|beta|rc' | sort -V | tail -3 | tr '\n' ' ')"
+          done
+      - name: Action versions
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for r in actions/checkout actions/upload-artifact; do echo "$r $(gh api repos/$r/releases/latest --jq .tag_name)"; done
