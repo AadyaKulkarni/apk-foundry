@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "apkf",
+      "credentials": [{ "accessKey": "apkf", "secretKey": "apkf-local-secret" }],
+      "actions": ["Admin", "Read", "Write", "List"]
+    }
+  ]
+}

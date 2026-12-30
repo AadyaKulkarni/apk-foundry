@@ -6,7 +6,7 @@ Every submitted project is hostile. Gradle build scripts are arbitrary code, so 
 
 ## What we protect
 
-The host, other users' builds, the network around the host, the dependency cache, and (from Milestone 4) signing keys.
+The host, other users' builds, the network around the host, the dependency cache, and signing keys.
 
 ## Trust boundaries
 
@@ -49,6 +49,19 @@ Each row marked "attack test" is run by `tests/milestone2.ps1` from inside a rea
 
 The API serves plain HTTP. Put TLS in front of it before anything but `localhost`, and set `APKF_SECURE_COOKIE=1`.
 
+## Signing
+
+| Threat | Control | Evidence |
+|---|---|---|
+| A build reads a signing key | Keys never enter build containers; the runner is not given the master key | End-to-end test: a build script prints its environment |
+| Keys read from the database | AES-256-GCM, with the master key kept in the signer's own file | Unit test |
+| One user's key row used for another | Owner and package are bound into the encryption | Unit and integration tests |
+| A hostile APK attacks a tool while the key is loaded | The manifest is read and the file aligned in a container without the key; both containers have no network | Design; **no hostile APK is tried** |
+| A user obtains another's signature | Keys are chosen by owner and package name | Integration test |
+| Unsigned output downloaded as if finished | Only `COMPLETED` jobs list or serve files | Integration test |
+
+Limits: the signer, worker and API run on one machine as one operating system user. Anyone who controls that user, or the Docker daemon, can read `.env.signer` or a key while it is in use. A real deployment should put the signer on its own host.
+
 ## Behaviour differences under gVisor
 
 - The process limit covers the whole sandbox, so a fork bomb kills the sandbox (exit 70) instead of being refused fork by fork.
@@ -58,7 +71,7 @@ The API serves plain HTTP. Put TLS in front of it before anything but `localhost
 ## Remaining risks
 
 - **Without gVisor the host kernel is shared.** This includes Docker Desktop on Windows as used here. Do not build strangers' code there.
-- A build can lie about its own result, because the exit status is written inside the sandbox. It cannot affect other builds. The signer must inspect each APK itself (Milestone 4).
+- A build can lie about its own result, because the exit status is written inside the sandbox. It cannot affect other builds. The signer reads each APK's package name itself.
 - Allowed registries accept requests from anyone, so a build can leak small amounts of its own data in request paths.
 - Packages from public registries are not vetted.
 - The Docker daemon and host operating system are outside this model. Keep them patched.

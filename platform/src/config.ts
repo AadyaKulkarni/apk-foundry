@@ -3,7 +3,11 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
+export interface S3Settings { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string }
+
 export interface Config {
+  /** Artifacts go to local disk unless an S3-compatible server is configured. */
+  s3: S3Settings | undefined;
   databaseUrl: string;
   redisUrl: string;
   dataDir: string;
@@ -43,6 +47,12 @@ export function parseTokens(text: string): Map<string, string> {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const number = (value: string | undefined, fallback: number) => (value ? Number(value) : fallback);
   return {
+    s3: env.APKF_S3_ENDPOINT ? {
+      endpoint: env.APKF_S3_ENDPOINT,
+      bucket: env.APKF_S3_BUCKET ?? 'apkf',
+      accessKeyId: env.APKF_S3_ACCESS_KEY ?? '',
+      secretAccessKey: env.APKF_S3_SECRET_KEY ?? '',
+    } : undefined,
     databaseUrl: env.DATABASE_URL ?? 'postgres://apkf:apkf@127.0.0.1:55432/apkf',
     redisUrl: env.REDIS_URL ?? 'redis://127.0.0.1:56379',
     dataDir: resolve(env.APKF_DATA_DIR ?? resolve(repoRoot, 'data')),

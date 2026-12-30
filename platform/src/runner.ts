@@ -28,10 +28,11 @@ export function dockerRunner(config: Config): Runner {
     run({ project, out, name, cancelFile, onLine }) {
       const args = ['-NoProfile', '-NonInteractive', ...(windows ? ['-ExecutionPolicy', 'RemoteSigned'] : []),
         '-File', config.runnerScript, '-Project', project, '-Out', out, '-JobName', name,
-        '-CancelFile', cancelFile, '-TimeoutSeconds', String(config.timeoutSeconds), '-UseRegistries',
+        '-CancelFile', cancelFile, '-Variant', 'release', '-TimeoutSeconds', String(config.timeoutSeconds), '-UseRegistries',
         ...(config.runtime ? ['-Runtime', config.runtime] : [])];
       // The runner needs none of the platform's own secrets.
-      const { APKF_TOKENS, APKF_COOKIE_SECRET, DATABASE_URL, REDIS_URL, ...env } = process.env;
+      const { APKF_TOKENS, APKF_COOKIE_SECRET, APKF_MASTER_KEY, APKF_S3_ACCESS_KEY, APKF_S3_SECRET_KEY,
+        DATABASE_URL, REDIS_URL, ...env } = process.env;
       // Its own process group, so Ctrl+C on the worker lets the current build finish (not on Windows).
       const child = spawn(windows ? 'powershell.exe' : 'pwsh', args,
         { env, stdio: ['ignore', 'pipe', 'pipe'], detached: !windows });

@@ -15,7 +15,8 @@ import { Logs } from './logs.ts';
 import { findProjectRoot, preflight } from './preflight.ts';
 import { buildQueue, enqueue } from './queue.ts';
 import { extractZip, UploadError } from './unzip.ts';
-import { jobDir, outDir } from './worker.ts';
+import { createStorage, signedKey } from './storage.ts';
+import { jobDir } from './worker.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const digest = (text: string) => createHash('sha256').update(text).digest();
@@ -30,7 +31,8 @@ class HttpError extends Error {
 
 const view = (job: Job) => ({
   id: job.id, state: job.state, source: job.source, attempts: job.attempts, error: job.error,
-  artifacts: job.artifacts, createdAt: job.created_at, finishedAt: job.finished_at,
+  // Unsigned files are never offered.
+  artifacts: job.state === 'COMPLETED' ? job.artifacts : [], createdAt: job.created_at, finishedAt: job.finished_at,
   cancelRequested: job.cancel_requested,
 });
 
@@ -38,7 +40,9 @@ export async function buildApp(config: Config) {
   const store = new Store(config.databaseUrl);
   const logs = new Logs(config.redisUrl);
   const queue = buildQueue(config);
+  const storage = createStorage(config);
   await store.migrate();
+  await storage.init();
 
   const app = Fastify({ bodyLimit: 16 * 1024, forceCloseConnections: true });
   await app.register(cookie, { secret: config.cookieSecret ?? randomBytes(32).toString('hex') });
@@ -262,16 +266,20 @@ export async function buildApp(config: Config) {
     const job = await ownedJob(request);
     const { name } = request.params as { name: string };
     // Only names the worker recorded can be downloaded.
-    const artifact = job.artifacts.find((a) => a.name === name);
+    const artifact = view(job).artifacts.find((a) => a.name === name);
     if (!artifact) throw new HttpError(404, 'no such file');
-    return sendFile(reply, join(outDir(config, job.id, job.attempts), artifact.name),
-      'application/vnd.android.package-archive', artifact.name);
+    const file = await storage.open(signedKey(job.id, artifact.name));
+    if (!file) throw new HttpError(404, 'that file is no longer available');
+    reply.header('Content-Type', 'application/vnd.android.package-archive').header('Content-Length', file.size)
+      .header('Content-Disposition', `attachment; filename="${artifact.name}"`);
+    return reply.send(file.stream);
   });
 
   app.addHook('preClose', async () => { closing = true; });
   app.addHook('onClose', async () => {
     clearInterval(resetAttempts);
     await queue.close();
+    storage.close();
     await logs.close();
     await store.close();
   });

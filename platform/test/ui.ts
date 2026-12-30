@@ -1,25 +1,28 @@
 // Drives the web page in a phone-sized browser against a real API and a fake
 // build. npm run ui (needs `docker compose up -d` and Chrome).
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { buildApp } from '../src/api.ts';
 import { loadConfig } from '../src/config.ts';
+import { startSigner } from '../src/signer.ts';
 import { startWorker } from '../src/worker.ts';
-import { fakeRunner } from './fake.ts';
+import { fakeApkTool, fakeRunner } from './fake.ts';
+import { testDatabaseUrl } from './testdb.ts';
 import { project, zipOf } from './zips.ts';
 
 const token = `ui-${randomUUID()}`;
 const dir = await mkdtemp(join(tmpdir(), 'apkf-ui-'));
 const config = loadConfig({
-  ...process.env, APKF_TOKENS: `ui:${token}`, APKF_DATA_DIR: dir, APKF_QUEUE: `apkf-ui-${randomUUID().slice(0, 8)}`,
+  ...process.env, DATABASE_URL: await testDatabaseUrl(), APKF_TOKENS: `ui-${randomUUID()}:${token}`, APKF_DATA_DIR: dir, APKF_QUEUE: `apkf-ui-${randomUUID().slice(0, 8)}`,
 });
 const app = await buildApp(config);
 const base = await app.listen({ host: '127.0.0.1', port: 0 });
 const worker = await startWorker(config, fakeRunner);
+const signer = await startSigner(config, fakeApkTool, randomBytes(32));
 const browser = await chromium.launch(process.env.APKF_CHROME
   ? { executablePath: process.env.APKF_CHROME, args: ['--no-sandbox'] }
   : { channel: 'chrome' });
@@ -56,12 +59,13 @@ try {
   await page.locator('#jobs').getByText('BUILDING').waitFor();
   await shot('building');
   await page.locator('#state').getByText('COMPLETED').waitFor({ timeout: 30_000 });
-  const link = page.getByRole('link', { name: /Download app-debug\.apk/ });
+  const link = page.getByRole('link', { name: /Download app-release\.apk/ });
   await link.waitFor();
+  await page.locator('#downloads').getByText('com.example.demo').waitFor();
   await page.locator('#jobs').getByText('COMPLETED').waitFor();
   await shot('completed');
   const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
-  assert.equal(download.suggestedFilename(), 'app-debug.apk');
+  assert.equal(download.suggestedFilename(), 'app-release.apk');
 
   const lines = (await page.locator('#log').textContent())!.split('\n').filter((l) => l.startsWith('step '));
   assert.equal(lines.length, 100, 'log lines were lost or repeated');
@@ -75,6 +79,7 @@ try {
 } finally {
   await browser.close();
   await worker.close();
+  await signer.close();
   await app.close();
   await rm(dir, { recursive: true, force: true });
 }

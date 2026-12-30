@@ -2,10 +2,14 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseTokens } from '../src/config.ts';
+import { randomBytes } from 'node:crypto';
+import { BadApk, parseBadging, parseFingerprint } from '../src/apktool.ts';
+import { loadConfig, parseTokens } from '../src/config.ts';
 import { archiveUrl } from '../src/github.ts';
 import { findProjectRoot, preflight } from '../src/preflight.ts';
 import { scrubber } from '../src/scrub.ts';
+import { createStorage } from '../src/storage.ts';
+import { loadMasterKey, seal, unseal } from '../src/vault.ts';
 import { extractZip, LIMITS, safeSegments } from '../src/unzip.ts';
 import { outcome } from '../src/worker.ts';
 import { project, rename, zipOf, type Item } from './zips.ts';
@@ -136,5 +140,56 @@ describe('small rules', () => {
     expect(() => parseTokens('me:short')).toThrow();
     expect(() => parseTokens('me:change-this-to-a-long-random-string')).toThrow();
     expect(parseTokens('me:0123456789abcdef').get('0123456789abcdef')).toBe('me');
+  });
+});
+
+describe('signing helpers', () => {
+  it('seals keys so that only the same master key and row can open them', () => {
+    const master = randomBytes(32);
+    const sealed = seal(master, Buffer.from('secret'), 'alice/app');
+    expect(sealed.toString('latin1')).not.toContain('secret');
+    expect(unseal(master, sealed, 'alice/app').toString()).toBe('secret');
+    expect(() => unseal(randomBytes(32), sealed, 'alice/app')).toThrow();
+    expect(() => unseal(master, sealed, 'bob/app')).toThrow();
+    sealed[sealed.length - 1] ^= 1;
+    expect(() => unseal(master, sealed, 'alice/app')).toThrow();
+  });
+
+  it('refuses a missing or short master key', () => {
+    expect(() => loadMasterKey({})).toThrow('npm run keys -- init');
+    expect(() => loadMasterKey({ APKF_MASTER_KEY: 'abcd' })).toThrow();
+  });
+
+  it('reads the manifest report of an APK', () => {
+    const report = [
+      "package: name='dev.example.app' versionCode='7' versionName='1.2' platformBuildVersionName='16'",
+      "minSdkVersion:'24'", "targetSdkVersion:'37'", "uses-permission: name='android.permission.INTERNET'",
+    ].join('\n');
+    expect(parseBadging(report)).toEqual({
+      package: 'dev.example.app', versionCode: '7', versionName: '1.2', minSdk: '24', targetSdk: '37',
+      permissions: ['android.permission.INTERNET'], debuggable: false,
+    });
+    expect(parseBadging(`${report}\napplication-debuggable`).debuggable).toBe(true);
+    for (const name of ['', 'nodots', 'a.b c', '../x.y']) {
+      expect(() => parseBadging(`package: name='${name}' versionCode='1'`)).toThrow(BadApk);
+    }
+  });
+
+  it('reads certificate fingerprints from both tools', () => {
+    const hex = 'ab'.repeat(32);
+    const pairs = hex.match(/../g)!.join(':').toUpperCase();
+    expect(parseFingerprint(`Signer #1 certificate SHA-256 digest: ${hex}`)).toBe(hex);
+    expect(parseFingerprint(`Certificate fingerprints:\n\t SHA1: AA:BB\n\t SHA256: ${pairs}\n`)).toBe(hex);
+    expect(() => parseFingerprint('nothing')).toThrow();
+  });
+
+  it('keeps local artifacts inside their folder', async () => {
+    const storage = createStorage(loadConfig({ APKF_DATA_DIR: dir }));
+    await writeFile(join(dir, 'a.apk'), 'x');
+    await expect(storage.put('signed/../../escape', join(dir, 'a.apk'))).rejects.toThrow('unsafe path');
+    await storage.put('signed/job/a.apk', join(dir, 'a.apk'));
+    expect((await storage.open('signed/job/a.apk'))!.size).toBe(1);
+    await storage.remove('signed/job');
+    expect(await storage.open('signed/job/a.apk')).toBeUndefined();
   });
 });

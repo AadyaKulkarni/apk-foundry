@@ -4,7 +4,7 @@ import { dockerRunner } from './runner.ts';
 import { startWorker } from './worker.ts';
 
 const config = loadConfig();
-for (const image of ['apk-foundry/android-builder:m2', 'apk-foundry/egress-proxy:m2']) {
+for (const image of ['apk-foundry/android-builder:m4', 'apk-foundry/egress-proxy:m4']) {
   if (!execFileSync('docker', ['images', '-q', image]).toString().trim()) {
     console.error(`missing image ${image}. Build both once with:\n` +
       '  .\\scripts\\build-apk.ps1 -Project .\\samples\\hello-java -UseRegistries -AcceptAndroidSdkLicense');

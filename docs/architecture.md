@@ -1,6 +1,6 @@
 # Architecture
 
-This is the target design. So far the build image, runner, sandbox, egress proxy, API, queue and worker exist. The web app is a single static page served by the API (Next.js is deferred), files are on local disk (object storage and the signer are Milestone 4), and `SIGNING` is not used yet. See the [threat model](threat-model.md) for what is enforced today.
+This is the target design. So far the build image, runner, sandbox, egress proxy, API, queue, worker, signer and artifact storage (local disk or S3) exist. The web app is a single static page served by the API (Next.js is deferred), and only Android/Gradle projects build. See the [threat model](threat-model.md) for what is enforced today.
 
 ```mermaid
 flowchart LR
@@ -41,13 +41,13 @@ stateDiagram-v2
   QUEUED --> BUILDING
   QUEUED --> CANCELLED
   BUILDING --> SIGNING
-  BUILDING --> COMPLETED: until the signer exists
   BUILDING --> FAILED
   BUILDING --> TIMED_OUT
   BUILDING --> CANCELLED
   BUILDING --> QUEUED: worker died, retry
   SIGNING --> COMPLETED
   SIGNING --> FAILED
+  SIGNING --> CANCELLED
 ```
 
 - A state change is a conditional update (`... WHERE state = 'BUILDING'`), so a late worker cannot overwrite a newer result.

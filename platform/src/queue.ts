@@ -1,8 +1,10 @@
 import { Queue } from 'bullmq';
 import type { Config } from './config.ts';
 
-export function buildQueue(config: Config) {
-  const queue = new Queue<{ id: string }>(config.queueName, { connection: { url: config.redisUrl } });
+export const signQueueName = (config: Config) => `${config.queueName}-sign`;
+
+export function buildQueue(config: Config, name = config.queueName) {
+  const queue = new Queue<{ id: string }>(name, { connection: { url: config.redisUrl } });
   queue.on('error', (error) => console.error('queue:', error.message));
   return queue;
 }
