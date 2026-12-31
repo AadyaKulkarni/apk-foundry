@@ -1,0 +1,9 @@
+[project]
+name = "hello-flet"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = ["flet==1.2.2"]
+
+[tool.flet]
+org = "dev.apkfoundry"
+product = "Hello Flet"

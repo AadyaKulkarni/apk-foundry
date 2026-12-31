@@ -1,0 +1,44 @@
+# Temporary: records what `flet build apk` downloads and writes. Removed before merge.
+name: explore
+on:
+  push:
+    branches: [milestone-5-flet]
+    paths: [".github/workflows/explore.yml"]
+permissions:
+  contents: read
+jobs:
+  flet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Logging proxy
+        run: |
+          docker build -t proxy docker/proxy
+          printf '%s\n' 'http_port 3128' 'http_access allow all' 'cache deny all' \
+            'access_log stdio:/tmp/access.log' 'cache_log /tmp/cache.log' 'pid_filename /tmp/squid.pid' 'coredump_dir /tmp' > /tmp/squid.conf
+          docker run -d --name px --network host -v /tmp/squid.conf:/etc/squid/squid.conf:ro proxy
+          sleep 3; docker logs px
+      - name: Build the Flet sample
+        run: |
+          python3 --version
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q flet-cli==1.2.2 flet==1.2.2
+          /tmp/venv/bin/pip freeze
+          export HTTP_PROXY=http://127.0.0.1:3128 HTTPS_PROXY=http://127.0.0.1:3128
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE_OPTS="-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128"
+          cd samples/hello-flet
+          /usr/bin/time -v /tmp/venv/bin/flet build apk --yes --no-rich-output -v --arch arm64-v8a
+      - name: What it used
+        if: always()
+        run: |
+          docker exec px cat /tmp/access.log > /tmp/access.log || true
+          echo "== hosts"; awk '{ print $6, $7 }' /tmp/access.log | sed -E 's#(https?://[^/]+)/.*#\1#' | sort | uniq -c | sort -rn
+          echo "== plain-text urls"; awk '$6 != "CONNECT" { print $7 }' /tmp/access.log | head -40
+          echo "== sizes"; du -sh ~/flutter ~/.pub-cache ~/.flet ~/.gradle samples/hello-flet/build 2>/dev/null || true
+          echo "== flet cache"; find ~/.flet -maxdepth 4 | head -80
+          echo "== flutter versions"; ls ~/flutter
+          echo "== apks"; find samples/hello-flet/build -name '*.apk' -exec ls -l {} +
+          echo "== build tools used"; grep -rhE 'compileSdk|ndkVersion|buildTools|distributionUrl|cmake' samples/hello-flet/build/flutter/android --include=*.kts --include=*.gradle --include=*.properties 2>/dev/null | sort | uniq
+          echo "== runner sdk"; ls "$ANDROID_HOME"/ndk "$ANDROID_HOME"/cmake "$ANDROID_HOME"/build-tools "$ANDROID_HOME"/platforms
