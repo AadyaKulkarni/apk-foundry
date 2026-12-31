@@ -7,7 +7,7 @@
 
 ARG BASE=apk-foundry/android-builder:m5
 
-FROM eclipse-temurin:21-jdk-noble AS jdk21
+FROM eclipse-temurin:21-jdk-noble@sha256:94b1944cddd1829ecf6adec6f7b0dd9eb8727320d91309cf053ee9429baf5630 AS jdk21
 
 FROM ${BASE} AS tools
 USER root
@@ -19,7 +19,7 @@ COPY --from=jdk21 /opt/java/openjdk /opt/jdk21
 
 # What Flutter 3.50 and Flet 1.2 ask the SDK for.
 RUN yes | sdkmanager --licenses > /dev/null \
- && sdkmanager "platforms;android-35" "build-tools;34.0.0" "ndk;28.2.13676358" "cmake;3.22.1" \
+ && sdkmanager "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "ndk;28.2.13676358" "cmake;3.22.1" \
  && chmod -R a+rX "$ANDROID_HOME"
 
 RUN python3 -m venv /opt/flet-venv \
@@ -29,9 +29,10 @@ RUN python3 -m venv /opt/flet-venv \
 # the pub packages and the Gradle distribution end up in its home directory.
 FROM tools AS warmup
 ARG FLUTTER_VERSION=3.50.4
+ARG FLUTTER_SHA256=42e2c5ae1fb14b1653570b17d5f7b30d11cc3fb412d03e695ef8150bb8abf468
 RUN curl -fsSL -o /tmp/flutter.tar.xz \
       "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
- && sha256sum /tmp/flutter.tar.xz \
+ && echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c - \
  && mkdir -p /home/builder/flutter \
  && tar -xf /tmp/flutter.tar.xz -C /home/builder/flutter \
  && mv /home/builder/flutter/flutter "/home/builder/flutter/${FLUTTER_VERSION}" \
