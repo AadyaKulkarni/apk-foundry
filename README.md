@@ -48,7 +48,7 @@ reproduced from the workflows. Runners vary, so treat them as rough.
 | Gradle sample, cold image | 86 s | — |
 | Gradle sample, warm dependency cache | 74 s | — |
 | Expo sample (two runs each) | 315 s, 478 s | 738 s, 554 s |
-| Flet sample | 273 s | see the `flet (runsc)` job |
+| Flet sample | 273 s | 623 s |
 
 Peak memory: 1.2 GB for Gradle, 7.3 GB for Expo, 9.5 GB for Flet. Images: 1.8 GB,
 6 GB and 10.3 GB.
