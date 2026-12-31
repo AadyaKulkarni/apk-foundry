@@ -22,6 +22,8 @@ export interface Config {
   allowUnsandboxed: boolean;
   concurrency: number;
   timeoutSeconds: number;
+  /** Expo builds compile native code and take much longer. */
+  expoTimeoutSeconds: number;
   maxAttempts: number;
   maxUploadBytes: number;
   maxActivePerOwner: number;
@@ -68,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowUnsandboxed: env.APKF_ALLOW_UNSANDBOXED === '1',
     concurrency: number(env.APKF_CONCURRENCY, 1),
     timeoutSeconds: number(env.APKF_TIMEOUT_SECONDS, 900),
+    expoTimeoutSeconds: number(env.APKF_EXPO_TIMEOUT_SECONDS, 2400),
     maxAttempts: 3,
     maxUploadBytes: number(env.APKF_MAX_UPLOAD_MB, 50) * 1024 * 1024,
     maxActivePerOwner: number(env.APKF_MAX_ACTIVE, 3),

@@ -1,6 +1,6 @@
 # Architecture
 
-This is the target design. So far the build image, runner, sandbox, egress proxy, API, queue, worker, signer and artifact storage (local disk or S3) exist. The web app is a single static page served by the API (Next.js is deferred), and only Android/Gradle projects build. See the [threat model](threat-model.md) for what is enforced today.
+This is the target design. So far the build image, runner, sandbox, egress proxy, API, queue, worker, signer and artifact storage (local disk or S3) exist. The web app is a single static page served by the API (Next.js is deferred), and Android/Gradle and Expo projects build (not Flet yet). See the [threat model](threat-model.md) for what is enforced today.
 
 ```mermaid
 flowchart LR

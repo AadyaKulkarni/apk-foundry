@@ -4,3 +4,4 @@ repo.maven.apache.org
 repo1.maven.org
 plugins.gradle.org
 plugins-artifacts.gradle.org
+registry.npmjs.org

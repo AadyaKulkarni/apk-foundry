@@ -4,7 +4,7 @@ A build platform that compiles submitted source code (Android/Gradle first, then
 
 [![ci](https://github.com/AadyaKulkarni/apk-foundry/actions/workflows/ci.yml/badge.svg)](https://github.com/AadyaKulkarni/apk-foundry/actions/workflows/ci.yml)
 
-**Status: Milestone 4 of 6** (web page, API, queue, live logs and a signing service). Android/Gradle projects only.
+**Status: Milestone 5 of 6, part 1** (web page, API, queue, live logs, signing). Android/Gradle and Expo SDK 58 projects; Flet is not supported yet.
 
 > **Build strangers' code only on Linux with gVisor (`-Runtime runsc`).** Without it the host kernel is shared. See the [threat model](docs/threat-model.md).
 
@@ -22,8 +22,8 @@ The APK and `build.log` appear in `out\`. For the web page and API, follow the [
 
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/threat-model.md)
-- Guides: [Milestone 1](docs/milestones/01-headless-build.md), [Milestone 2](docs/milestones/02-sandbox.md), [Milestone 3](docs/milestones/03-api.md), [Milestone 4](docs/milestones/04-signing.md)
-- Decisions: [containers](docs/decisions/0001-sibling-containers.md), [Gradle wrapper](docs/decisions/0002-ignore-gradle-wrapper.md), [dependency cache](docs/decisions/0003-read-only-dependency-cache.md), [egress](docs/decisions/0004-registry-only-egress.md), [work directories](docs/decisions/0005-memory-backed-work-directories.md), [runner](docs/decisions/0006-worker-drives-the-script.md), [job state](docs/decisions/0007-postgres-owns-job-state.md), [signer](docs/decisions/0008-separate-signer.md)
+- Guides: [Milestone 1](docs/milestones/01-headless-build.md), [Milestone 2](docs/milestones/02-sandbox.md), [Milestone 3](docs/milestones/03-api.md), [Milestone 4](docs/milestones/04-signing.md), [Milestone 5 (Expo)](docs/milestones/05-expo.md)
+- Decisions: [containers](docs/decisions/0001-sibling-containers.md), [Gradle wrapper](docs/decisions/0002-ignore-gradle-wrapper.md), [dependency cache](docs/decisions/0003-read-only-dependency-cache.md), [egress](docs/decisions/0004-registry-only-egress.md), [work directories](docs/decisions/0005-memory-backed-work-directories.md), [runner](docs/decisions/0006-worker-drives-the-script.md), [job state](docs/decisions/0007-postgres-owns-job-state.md), [signer](docs/decisions/0008-separate-signer.md), [Expo image](docs/decisions/0009-expo-image.md)
 
 ## Roadmap
 
@@ -31,5 +31,5 @@ The APK and `build.log` appear in `out\`. For the web page and API, follow the [
 2. **Sandbox hardening and attack tests** (done)
 3. **API, queue, worker, live logs** (done)
 4. **Signing service and artifact storage** (done)
-5. Expo, then Flet
+5. Expo (done), then Flet
 6. Metrics, error explainer, deployment

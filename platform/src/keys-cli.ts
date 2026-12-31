@@ -45,7 +45,7 @@ if (command === 'init') {
       const data = await readFile(from(file));
       const password = (await readFile(from(passwordFile), 'utf8')).replace(/\r?\n$/, '');
       const master = loadMasterKey();
-      const tool = dockerApkTool('apk-foundry/android-builder:m4', config.runtime);
+      const tool = dockerApkTool('apk-foundry/android-builder:m5', config.runtime);
       const added = await store.addKey(owner, name, {
         alias,
         keystore: seal(master, data, keyContext(owner, name, 'keystore')),

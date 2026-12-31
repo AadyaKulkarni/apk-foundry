@@ -87,10 +87,25 @@ describe('pre-flight check', () => {
     await expect(check([...items, { name: 'repo/README.md' }], 'samples/demo')).resolves.toBeUndefined();
   });
 
+  const appJson = '{"expo":{"android":{"package":"com.example.app"}}}';
+  const expo = (...rest: Item[]): Item[] =>
+    [{ name: 'package.json', content: '{"dependencies":{"expo":"~58.1.5"}}' }, ...rest];
+
+  it.each([
+    ['app.json', expo({ name: 'app.json', content: `\uFEFF${appJson}` }, { name: 'package-lock.json' })],
+    ['a config written in code', expo({ name: 'app.config.ts' })],
+    ['a committed android folder', expo({ name: 'android/settings.gradle' })],
+  ])('accepts an Expo project with %s', async (_name, items) => {
+    await expect(check(items)).resolves.toBeUndefined();
+  });
+
   it.each([
     ['not-Gradle', [{ name: 'notes.txt' }], 'not a Gradle project'],
     ['web app', [{ name: 'web/package.json', content: '{"devDependencies":{"vite":"1"}}' }, { name: 'ml/train.py' }], 'does not wrap websites'],
-    ['Expo', [{ name: 'package.json', content: '{"dependencies":{"expo":"1"}}' }], 'Milestone 5'],
+    ['bare React Native', [{ name: 'package.json', content: '{"dependencies":{"react-native":"0.88.2"}}' }], 'without Expo'],
+    ['old Expo', [{ name: 'package.json', content: '{"dependencies":{"expo":"~52.0.0"}}' }], 'Expo SDK 58'],
+    ['Expo without a package name', expo({ name: 'app.json', content: '{"expo":{"name":"x"}}' }), 'expo.android.package'],
+    ['Expo with a yarn lock', expo({ name: 'app.json', content: appJson }, { name: 'yarn.lock' }), 'only npm'],
     ['Flet', [{ name: 'requirements.txt', content: 'flet==1.0' }], 'Milestone 5'],
     ['library-only', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'java' }" }], 'no Android application'],
     ['old SDK', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'com.android.application' }\nandroid { compileSdkVersion 30 }" }], 'compileSdk 30'],

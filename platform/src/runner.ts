@@ -1,6 +1,8 @@
 // Runs one build by driving scripts/build-apk.ps1, so the sandbox rules that
 // the attack tests cover exist in exactly one place.
 import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import type { Config } from './config.ts';
@@ -26,9 +28,12 @@ export function dockerRunner(config: Config): Runner {
   const windows = process.platform === 'win32';
   return {
     run({ project, out, name, cancelFile, onLine }) {
+      // Preflight only lets a folder without Gradle settings through when it is an Expo project.
+      const expo = !['settings.gradle', 'settings.gradle.kts'].some((file) => existsSync(join(project, file)));
+      const timeoutSeconds = expo ? config.expoTimeoutSeconds : config.timeoutSeconds;
       const args = ['-NoProfile', '-NonInteractive', ...(windows ? ['-ExecutionPolicy', 'RemoteSigned'] : []),
         '-File', config.runnerScript, '-Project', project, '-Out', out, '-JobName', name,
-        '-CancelFile', cancelFile, '-Variant', 'release', '-TimeoutSeconds', String(config.timeoutSeconds), '-UseRegistries',
+        '-CancelFile', cancelFile, '-Variant', 'release', '-TimeoutSeconds', String(timeoutSeconds), '-UseRegistries',
         ...(config.runtime ? ['-Runtime', config.runtime] : [])];
       // The runner needs none of the platform's own secrets.
       const { APKF_TOKENS, APKF_COOKIE_SECRET, APKF_MASTER_KEY, APKF_S3_ACCESS_KEY, APKF_S3_SECRET_KEY,
@@ -38,7 +43,7 @@ export function dockerRunner(config: Config): Runner {
         { env, stdio: ['ignore', 'pipe', 'pipe'], detached: !windows });
       for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', onLine);
       // A backstop in case the script itself hangs.
-      const backstop = setTimeout(() => child.kill('SIGKILL'), (config.timeoutSeconds + 300) * 1000);
+      const backstop = setTimeout(() => child.kill('SIGKILL'), (timeoutSeconds + 300) * 1000);
       return new Promise((resolve, reject) => {
         child.on('error', reject);
         child.on('close', (code) => {

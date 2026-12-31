@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import { safeSegments, UploadError } from './unzip.ts';
 
 export const INSTALLED_SDKS = [36, 37];
+export const EXPO_SDK = 58;
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
 const hasSettings = async (dir: string) =>
@@ -38,8 +39,8 @@ async function gradleFiles(dir: string, depth = 0, found: string[] = []): Promis
 
 async function unsupportedKind(root: string): Promise<string> {
   const read = (name: string) => readFile(join(root, name), 'utf8').catch(() => '');
-  if (/"(expo|react-native)"\s*:/.test(await read('package.json'))) {
-    return 'React Native and Expo projects are not supported yet (planned for Milestone 5)';
+  if (/"react-native"\s*:/.test(await read('package.json'))) {
+    return 'React Native without Expo is not supported yet';
   }
   if (/\bflet\b/.test((await read('requirements.txt')) + (await read('pyproject.toml')))) {
     return 'Flet projects are not supported yet (planned for Milestone 5)';
@@ -53,8 +54,45 @@ async function unsupportedKind(root: string): Promise<string> {
   return 'no settings.gradle or settings.gradle.kts found, so this is not a Gradle project';
 }
 
+interface PackageJson { dependencies?: Record<string, unknown> }
+
+/** Reads a small JSON file, or nothing if it is missing or not JSON. */
+async function readJson<T>(path: string): Promise<T | undefined> {
+  try {
+    if ((await stat(path)).size > 256 * 1024) return undefined;
+    return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function preflightExpo(root: string, version: string): Promise<void> {
+  const major = Number(/^[~^]?(\d+)(?:\.|$)/.exec(version)?.[1]);
+  if (major !== EXPO_SDK) {
+    throw new UploadError(`this server builds Expo SDK ${EXPO_SDK} projects, and this one asks for expo ${version.slice(0, 30)}`);
+  }
+  const has = (name: string) => exists(join(root, name));
+  const otherLock = ['yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'];
+  if (!(await has('package-lock.json')) && !(await has('npm-shrinkwrap.json'))
+    && (await Promise.all(otherLock.map(has))).includes(true)) {
+    throw new UploadError('only npm is supported: add a package-lock.json (run npm install)');
+  }
+  // With a committed android folder, or settings computed in code, there is nothing more to check.
+  if ((await hasSettings(join(root, 'android'))) || (await has('app.config.js')) || (await has('app.config.ts'))) return;
+  type App = { android?: { package?: unknown } };
+  const app = await readJson<App & { expo?: App }>(join(root, 'app.json'))
+    ?? await readJson<App & { expo?: App }>(join(root, 'app.config.json'));
+  if (typeof (app?.expo ?? app)?.android?.package !== 'string') {
+    throw new UploadError('set expo.android.package in app.json, for example "com.yourname.app"');
+  }
+}
+
 export async function preflight(root: string): Promise<void> {
-  if (!(await hasSettings(root))) throw new UploadError(await unsupportedKind(root));
+  if (!(await hasSettings(root))) {
+    const expo = (await readJson<PackageJson>(join(root, 'package.json')))?.dependencies?.expo;
+    if (typeof expo === 'string') return preflightExpo(root, expo);
+    throw new UploadError(await unsupportedKind(root));
+  }
   let application = false;
   for (const file of await gradleFiles(root)) {
     const text = (await readFile(file, 'utf8')).replace(/^\s*\/\/.*$/gm, '');

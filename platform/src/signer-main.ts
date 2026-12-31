@@ -6,7 +6,7 @@ import { loadMasterKey } from './vault.ts';
 
 const config = loadConfig();
 const masterKey = loadMasterKey();
-const image = 'apk-foundry/android-builder:m4';
+const image = 'apk-foundry/android-builder:m5';
 if (!execFileSync('docker', ['images', '-q', image]).toString().trim()) {
   console.error(`missing image ${image}. Build it with:\n` +
     '  .\\scripts\\build-apk.ps1 -Project .\\samples\\hello-java -UseRegistries -AcceptAndroidSdkLicense');
