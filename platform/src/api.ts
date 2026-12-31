@@ -184,6 +184,7 @@ export async function buildApp(config: Config) {
     return view((await store.get(id))!);
   });
 
+  // Server-wide figures, not per owner: this is an invite-only deployment.
   app.get('/api/metrics', async (request) => {
     requireOwner(request);
     return store.summary(config.metricsWindowHours);
@@ -192,8 +193,8 @@ export async function buildApp(config: Config) {
   // The scrape endpoint takes its own token, so a monitoring system needs no invite.
   app.get('/metrics', async (request, reply) => {
     const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
-    const scraper = config.metricsToken
-      && bearer?.length === config.metricsToken.length
+    // Both sides are hashed first, so the comparison is constant time whatever the length.
+    const scraper = config.metricsToken && bearer
       && timingSafeEqual(digest(bearer), digest(config.metricsToken));
     if (!scraper) requireOwner(request);
     reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
