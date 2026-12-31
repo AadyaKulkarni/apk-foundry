@@ -12,7 +12,7 @@ flowchart LR
   A --> S[(S3-compatible storage)]
   Q --> K[Worker]
   K -->|starts, watches, kills| B[Build container under gVisor]
-  B -->|allow-listed only| X[Egress proxy] --> R[Maven, npm, PyPI]
+  B -->|allow-listed only| X[Egress proxy] --> R[Maven, npm, PyPI, pub.dev]
   K -->|unsigned APK| S
   K --> Q
   Q --> G[Signer: holds keys, no internet]

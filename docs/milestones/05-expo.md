@@ -29,12 +29,12 @@ The script's APK is signed with React Native's public debug key: fine for trying
 
 ## Measured in CI
 
-One run each on a GitHub `ubuntu-24.04` runner, so treat these as rough.
+Two runs each on GitHub `ubuntu-24.04` runners. They vary a lot, so treat these as rough.
 
 | | runc | gVisor |
 |---|---|---|
-| Sample app, start to finished APK | 315 s | 738 s |
-| Peak memory | 7.3 GB | not reported |
+| Sample app, start to finished APK | 315 s, 478 s | 738 s, 554 s |
+| Peak memory | 7.3 GB | 7.5 GB (second run) |
 
 ## Likely errors
 
