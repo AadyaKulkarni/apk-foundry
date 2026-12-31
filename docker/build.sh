@@ -26,17 +26,22 @@ if [[ -f $INPUT/settings.gradle || -f $INPUT/settings.gradle.kts ]]; then
 elif [[ -f $INPUT/package.json ]] && command -v node > /dev/null \
   && node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, "")); process.exit(p.dependencies?.expo ? 0 : 1)' "$INPUT/package.json"; then
   kind=expo
+elif command -v flet > /dev/null || [[ -x /opt/flet-venv/bin/flet ]] \
+  && grep -qsiE '(^|["'"'"'[:space:]])flet([^a-z0-9_-]|$)' "$INPUT/pyproject.toml" "$INPUT/requirements.txt"; then
+  kind=flet
 else
   fail "no settings.gradle or settings.gradle.kts at the project root" 64
 fi
 [[ $kind == gradle || ${OFFLINE:-1} == 0 ]] \
-  || fail "Expo projects need access to the package registries" 64
+  || fail "Expo and Flet projects need access to the package registries" 64
 
 mkdir -p "$WORK" "$GRADLE_USER_HOME"
 # Copy the source, leaving out local build output and machine-specific files.
 if [[ $kind == gradle ]]; then
   skip=(--exclude=./.git --exclude=./.gradle --exclude=./local.properties
     --exclude=./build --exclude='./*/build')
+elif [[ $kind == flet ]]; then
+  skip=(--exclude=./.git --exclude=./build --exclude=./.venv --exclude=./venv)
 else
   skip=(--exclude=./.git --exclude=./node_modules --exclude='./*/node_modules' --exclude=./.expo
     --exclude=./android/.gradle --exclude=./android/build --exclude=./android/local.properties
@@ -78,7 +83,7 @@ if [[ $kind == gradle ]]; then
   esac
   project=$WORK
   run_gradle=(gradle)
-else
+elif [[ $kind == expo ]]; then
   export CI=1 EXPO_NO_TELEMETRY=1 EXPO_OFFLINE=1 \
     npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
     npm_config_cache="$HOME/.npm" \
@@ -112,17 +117,46 @@ else
   fi
 fi
 
-args=(-p "$project" --no-daemon --console=plain)
-[[ ${OFFLINE:-1} == 1 ]] && args+=(--offline)
+if [[ $kind == flet ]]; then
+  # Flutter and its tools write into their own folders, so the home directory is
+  # filled from the image's seed: links for the big files, which are only read, and
+  # real copies of the small ones, which get rewritten.
+  cp -as /opt/flet-seed/. "$HOME/"
+  (cd /opt/flet-seed && find . -type f -size -1024k -print0 | xargs -0 cp --parents --remove-destination -t "$HOME/")
+  echo "home folder prepared: $(du -sm "$HOME" | cut -f1) MB"
 
-"${run_gradle[@]}" "${args[@]}" "$task" || fail "Gradle build failed" 65
+  # The Python plugin would ask GitHub for its runtime on every build, even with a cached
+  # copy. Pointing it at the copies in the image skips that, so GitHub stays blocked.
+  dist=$(find /opt/flet-seed -name 'python-android-dart-*-arm64-v8a.tar.gz' -print -quit)
+  bridge=$(find /opt/flet-seed -name 'libdart_bridge-android-arm64-v8a-py*.so' -print -quit)
+  [[ -n $dist && -n $bridge ]] || fail "the build image is missing the Python runtime for Android" 70
+  export SERIOUS_PYTHON_BUILD_DIST=${dist%/*} SERIOUS_PYTHON_DART_BRIDGE_DIST=${bridge%/*}
+
+  flutter=("$HOME"/flutter/*)
+  export PATH="${flutter[0]}/bin:$PATH" JAVA_HOME=/opt/jdk21 PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
+    HTTP_PROXY="http://$PROXY_HOST:3128" HTTPS_PROXY="http://$PROXY_HOST:3128" \
+    http_proxy="http://$PROXY_HOST:3128" https_proxy="http://$PROXY_HOST:3128"
+  git config --global --add safe.directory '*'
+  cd "$WORK"
+  /opt/flet-venv/bin/flet build apk --yes --no-rich-output --arch arm64-v8a || fail "flet build failed" 65
+  project=$WORK
+  task=flet
+else
+  args=(-p "$project" --no-daemon --console=plain)
+  [[ ${OFFLINE:-1} == 1 ]] && args+=(--offline)
+
+  "${run_gradle[@]}" "${args[@]}" "$task" || fail "Gradle build failed" 65
+fi
 
 # Includes memory-backed files. Not available in every sandbox.
 if peak=$(cat /sys/fs/cgroup/memory.peak 2> /dev/null); then
   echo "peak memory: $(( peak / 1048576 )) MiB"
 fi
 
-mapfile -t apks < <(find "$project" -type f -path '*/build/outputs/apk/*' -not -path '*/node_modules/*' -name '*.apk')
+# Flet puts its own copy of the APK in build/apk.
+output='*/build/outputs/apk/*'
+[[ $kind == flet ]] && output="$WORK/build/apk/*"
+mapfile -t apks < <(find "$project" -type f -path "$output" -not -path '*/node_modules/*' -name '*.apk')
 (( ${#apks[@]} > 0 )) || fail "build succeeded but produced no APK" 65
 
 for apk in "${apks[@]}"; do

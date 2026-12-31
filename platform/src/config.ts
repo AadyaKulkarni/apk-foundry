@@ -22,7 +22,7 @@ export interface Config {
   allowUnsandboxed: boolean;
   concurrency: number;
   timeoutSeconds: number;
-  /** Expo builds compile native code and take much longer. */
+  /** Expo and Flet builds compile more and take much longer. */
   expoTimeoutSeconds: number;
   maxAttempts: number;
   maxUploadBytes: number;

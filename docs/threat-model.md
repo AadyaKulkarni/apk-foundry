@@ -75,6 +75,8 @@ Limits: the signer, worker and API run on one machine as one operating system us
 - Allowed registries accept requests from anyone, so a build can leak small amounts of its own data in request paths.
 - Packages from public registries are not vetted.
 - The npm registry is on the allow-list for every build. A build holding its own npm token could publish data there.
-- Expo builds get more memory (10 GB), disk and processes. The same sandbox rules apply, but the attack tests run only in the Android image with its smaller limits.
+- Flet builds can also reach PyPI, its file host, Flet's package index (with the storage host behind it) and pub.dev. Each accepts uploads from its own account holders, so a build carrying a token could publish data there. A test checks that other builds cannot reach them.
+- Flet installs Python packages during the build, and a package may run code while installing. It runs inside the same sandbox.
+- Expo and Flet builds get more memory (10 and 12 GB), disk and processes. The same sandbox rules apply, but the attack tests run only in the Android image with its smaller limits.
 - The Docker daemon and host operating system are outside this model. Keep them patched.
 - These tests cover a fixed list of attacks. Passing them is not proof of security.

@@ -5,6 +5,9 @@ import { safeSegments, UploadError } from './unzip.ts';
 
 export const INSTALLED_SDKS = [36, 37];
 export const EXPO_SDK = 58;
+export const FLET_VERSION = '1.2';
+/** The image carries the Android runtime for this Python version only. */
+export const FLET_PYTHON = [3, 14] as const;
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
 const hasSettings = async (dir: string) =>
@@ -42,9 +45,6 @@ async function unsupportedKind(root: string): Promise<string> {
   if (/"react-native"\s*:/.test(await read('package.json'))) {
     return 'React Native without Expo is not supported yet';
   }
-  if (/\bflet\b/.test((await read('requirements.txt')) + (await read('pyproject.toml')))) {
-    return 'Flet projects are not supported yet (planned for Milestone 5)';
-  }
   const folders = (await readdir(root, { withFileTypes: true })).filter((i) => i.isDirectory());
   for (const folder of ['', ...folders.map((f) => f.name)]) {
     if (await exists(join(root, folder, 'package.json'))) {
@@ -55,6 +55,15 @@ async function unsupportedKind(root: string): Promise<string> {
 }
 
 interface PackageJson { dependencies?: Record<string, unknown> }
+
+/** A small text file, or nothing if it is missing or too big to be a project file. */
+async function readSmall(path: string): Promise<string> {
+  try {
+    return (await stat(path)).size > 256 * 1024 ? '' : await readFile(path, 'utf8');
+  } catch {
+    return '';
+  }
+}
 
 /** Reads a small JSON file, or nothing if it is missing or not JSON. */
 async function readJson<T>(path: string): Promise<T | undefined> {
@@ -87,10 +96,68 @@ async function preflightExpo(root: string, version: string): Promise<void> {
   }
 }
 
+// The same test as scripts/build-apk.ps1 and docker/build.sh: a dependency named flet.
+const FLET = /(^|["'\s])flet([^a-z0-9_-]|$)/im;
+
+/** Whether the range in requires-python leaves room for the image's Python. */
+function allowsPython(range: string): boolean {
+  const [major, minor] = FLET_PYTHON;
+  return range.split(',').every((clause) => {
+    const match = /^\s*(>=|<=|==|~=|<)\s*(\d+)(?:\.(\d+))?(\.\w+|\.\*)?/.exec(clause);
+    if (!match) return true;
+    const [, operator, first, second = '0', patch] = match;
+    const difference = major - Number(first) || minor - Number(second);
+    if (operator === '>=') return difference >= 0;
+    if (operator === '<=') return difference <= 0;
+    if (operator === '<') return difference < 0;
+    // ~=3.12 means any later 3.x, while ~=3.12.0 stays on 3.12.
+    if (operator === '~=' && patch === undefined) return major === Number(first) && minor >= Number(second);
+    return difference === 0;
+  });
+}
+
+/** Whether a version specifier such as ">=1.0,<2" leaves room for the image's Flet. */
+function allowsFlet(specifier: string): boolean {
+  const [ourMajor, ourMinor] = FLET_VERSION.split('.').map(Number);
+  return specifier.split(',').every((clause) => {
+    const match = /^\s*(==|~=|<=|<)\s*(\d+(?:\.\d+)*)(\.\*)?/.exec(clause);
+    if (!match) return true;
+    const [, operator, version, wildcard] = match;
+    const parts = version.split('.').map(Number);
+    const [major, minor = 0, patch = 0] = parts;
+    const difference = major - ourMajor || minor - ourMinor;
+    if (operator === '<=') return difference >= 0;
+    if (operator === '<') return difference > 0 || (difference === 0 && patch > 0);
+    if (wildcard && parts.length === 1) return major === ourMajor;
+    if (operator === '~=' && parts.length === 2) return major === ourMajor && minor <= ourMinor;
+    return difference === 0;
+  });
+}
+
+async function preflightFlet(root: string, dependencies: string, pyproject: string): Promise<void> {
+  const wanted = /(?:^|["'\s])flet(?:\[[^\]]*\])?[ \t]*([<>=!~][^"';#\n]{0,100})/im.exec(dependencies)?.[1].trim();
+  if (wanted && !allowsFlet(wanted)) {
+    throw new UploadError(`this server builds Flet ${FLET_VERSION} projects, and this one asks for flet${wanted.slice(0, 30)}`);
+  }
+  const range = /^[ \t]*requires-python[ \t]*=[ \t]*["']([^"'\n]{1,100})["']/m.exec(pyproject)?.[1];
+  if (range && !allowsPython(range)) {
+    throw new UploadError(`this server builds Flet apps with Python ${FLET_PYTHON.join('.')}, which requires-python "${range}" excludes`);
+  }
+  // Without a setting that says otherwise, flet build starts from main.py.
+  const main = (await exists(join(root, 'main.py'))) || (await exists(join(root, 'src', 'main.py')));
+  if (!main && !/\bmodule\b|\[tool\.flet\.app\]/.test(pyproject)) {
+    throw new UploadError('no main.py found, so flet build has nothing to start from');
+  }
+}
+
 export async function preflight(root: string): Promise<void> {
   if (!(await hasSettings(root))) {
     const expo = (await readJson<PackageJson>(join(root, 'package.json')))?.dependencies?.expo;
     if (typeof expo === 'string') return preflightExpo(root, expo);
+    const read = (name: string) => readSmall(join(root, name));
+    const pyproject = await read('pyproject.toml');
+    const dependencies = `${await read('requirements.txt')}\n${pyproject}`;
+    if (FLET.test(dependencies)) return preflightFlet(root, dependencies, pyproject);
     throw new UploadError(await unsupportedKind(root));
   }
   let application = false;

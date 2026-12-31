@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Lint shell scripts
         run: |
-          shellcheck docker/build.sh
+          shellcheck docker/build.sh tests/proxy-profiles.sh
           shellcheck -s bash -S error tests/attacks/*.sh
       - name: Install gVisor
         if: matrix.runtime == 'runsc'
@@ -129,6 +129,57 @@ jobs:
         with:
           name: expo-apk
           path: out/expo/*.apk
+          if-no-files-found: error
+          retention-days: 7
+  flet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [runc, runsc]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup && df -h /
+      - name: Install gVisor
+        if: matrix.runtime == 'runsc'
+        run: |
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases 20261230 main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update
+          sudo apt-get install -y runsc
+          sudo runsc install
+          sudo systemctl restart docker
+          runsc --version
+      - name: Build the images (cold)
+        run: |
+          start=$(date +%s)
+          docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t apk-foundry/android-builder:m5 docker
+          docker build -t apk-foundry/egress-proxy:m5 docker/proxy
+          tests/proxy-profiles.sh apk-foundry/egress-proxy:m5
+          docker build -f docker/flet.Dockerfile --build-context sample=samples/hello-flet -t apk-foundry/flet-builder:m5 docker
+          echo "image build: $(( $(date +%s) - start ))s"
+          docker images 'apk-foundry/*'
+          df -h /
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Flet end to end (real build)
+        env:
+          APKF_RUNTIME: ${{ matrix.runtime == 'runsc' && 'runsc' || '' }}
+          E2E_ONLY: flet
+          E2E_KEEP: ${{ github.workspace }}/out/flet
+        run: |
+          docker compose up -d --wait
+          cd platform
+          npm ci
+          npm run e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.runtime == 'runc'
+        with:
+          name: flet-apk
+          path: out/flet/*.apk
           if-no-files-found: error
           retention-days: 7
   windows:
