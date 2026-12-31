@@ -256,6 +256,7 @@ describe('build metrics', () => {
       '1766 102 172.18.0.3 TCP_TUNNEL/200 51234 CONNECT repo.maven.apache.org:443 - HIER_DIRECT/1.1.1.1 -',
       '1767 1 172.18.0.3 TCP_DENIED/403 3879 CONNECT pub.dev:443 - HIER_NONE/- text/html',
       '1768 50 172.18.0.3 TCP_TUNNEL/200 1024 CONNECT dl.google.com:443 - HIER_DIRECT/2.2.2.2 -',
+      '1769 0 172.18.0.3 NONE_NONE/000 0 CONNECT error:transaction-end-before-headers - HIER_NONE/- -',
       'rubbish',
     ].join('\n');
     expect(parseEgress(egress)).toEqual({

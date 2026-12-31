@@ -33,14 +33,15 @@ export function parseEgress(text: string): Pick<JobMetrics,
     const fields = line.trim().split(/\s+/);
     if (fields.length < 7) continue;
     const code = Number(fields[3].split('/')[1]);
-    if (!Number.isFinite(code)) continue;
+    // 000 is squid recording that it never got a reply, which is not a request served.
+    if (!Number.isFinite(code) || code === 0) continue;
     const host = fields[6].replace(/^[a-z]+:\/\//, '').split('/')[0].split(':')[0];
     if (fields[3].startsWith('TCP_DENIED') || code === 403) {
       deniedRequests += 1;
     } else {
       registryRequests += 1;
       registryBytes += Number(fields[4]) || 0;
-      if (hosts.size < MAX_HOSTS && host) hosts.add(host);
+      if (hosts.size < MAX_HOSTS && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) hosts.add(host);
     }
   }
   return { registryRequests, registryBytes, deniedRequests, hosts: [...hosts].sort() };

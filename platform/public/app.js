@@ -57,7 +57,7 @@ async function metrics() {
       `${Math.round(summary.cache.hitRate * 100)}% of ${summary.cache.gradleBuilds}`);
   }
   head('Through the egress proxy');
-  row('Allowed to a registry', `${summary.egress.registryRequests} · ${summary.egress.registryMiB} MB`);
+  row('Allowed to a registry', `${plural(summary.egress.registryRequests, 'request')} · ${summary.egress.registryMiB} MB`);
   row('Refused', String(summary.egress.deniedRequests));
   if (summary.failures.length) {
     head('Why builds failed');
