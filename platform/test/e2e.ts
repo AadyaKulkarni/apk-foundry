@@ -127,6 +127,12 @@ try {
       console.log(line);
     }
     passed('an Expo project is prebuilt, compiled and signed');
+  } else if (process.env.E2E_ONLY === 'flet') {
+    const app = await uploadZip(await files(join(platform, '../samples/hello-flet'), 'hello-flet/'));
+    const built = await expectApk(app);
+    assert.equal(built.artifacts[0].package, 'dev.apkfoundry.hello_flet');
+    for (const line of (await log(app)).split('\n').filter((l) => /peak memory|OK in /.test(l))) console.log(line);
+    passed('a Flet project is compiled and signed');
   } else {
     const sample = await files(join(platform, '../samples/hello-java'), 'hello-java/');
 

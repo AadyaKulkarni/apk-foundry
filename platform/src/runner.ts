@@ -28,9 +28,10 @@ export function dockerRunner(config: Config): Runner {
   const windows = process.platform === 'win32';
   return {
     run({ project, out, name, cancelFile, onLine }) {
-      // Preflight only lets a folder without Gradle settings through when it is an Expo project.
-      const expo = !['settings.gradle', 'settings.gradle.kts'].some((file) => existsSync(join(project, file)));
-      const timeoutSeconds = expo ? config.expoTimeoutSeconds : config.timeoutSeconds;
+      // Preflight only lets a folder without Gradle settings through for Expo and Flet,
+      // which both compile much more than a plain Android project.
+      const gradle = ['settings.gradle', 'settings.gradle.kts'].some((file) => existsSync(join(project, file)));
+      const timeoutSeconds = gradle ? config.timeoutSeconds : config.expoTimeoutSeconds;
       const args = ['-NoProfile', '-NonInteractive', ...(windows ? ['-ExecutionPolicy', 'RemoteSigned'] : []),
         '-File', config.runnerScript, '-Project', project, '-Out', out, '-JobName', name,
         '-CancelFile', cancelFile, '-Variant', 'release', '-TimeoutSeconds', String(timeoutSeconds), '-UseRegistries',

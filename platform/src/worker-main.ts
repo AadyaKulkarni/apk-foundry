@@ -11,9 +11,11 @@ for (const image of ['apk-foundry/android-builder:m5', 'apk-foundry/egress-proxy
     process.exit(1);
   }
 }
-if (!execFileSync('docker', ['images', '-q', 'apk-foundry/expo-builder:m5']).toString().trim()) {
-  console.warn('Expo projects cannot be built until you run:\n' +
-    '  .\\scripts\\build-apk.ps1 -Project .\\samples\\hello-expo -UseRegistries -AcceptAndroidSdkLicense');
+for (const [kind, name] of [['Expo', 'expo'], ['Flet', 'flet']]) {
+  if (!execFileSync('docker', ['images', '-q', `apk-foundry/${name}-builder:m5`]).toString().trim()) {
+    console.warn(`${kind} projects cannot be built until you run:\n` +
+      `  .\\scripts\\build-apk.ps1 -Project .\\samples\\hello-${name} -UseRegistries -AcceptAndroidSdkLicense`);
+  }
 }
 if (config.runtime !== 'runsc') console.warn('warning: no gVisor. Only build code you trust.');
 

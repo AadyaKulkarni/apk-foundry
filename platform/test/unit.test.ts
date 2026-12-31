@@ -99,6 +99,26 @@ describe('pre-flight check', () => {
     await expect(check(items)).resolves.toBeUndefined();
   });
 
+  const flet = (python: string): Item[] => [
+    { name: 'pyproject.toml', content: `[project]\nrequires-python = "${python}"\ndependencies = ["flet==1.2.2"]` },
+    { name: 'src/main.py' },
+  ];
+
+  it.each(['>=3.12', '>=3.10,<4', '~=3.12', '==3.14.*', '<=3.14'])('accepts a Flet project for Python %s', async (python) => {
+    await expect(check(flet(python))).resolves.toBeUndefined();
+  });
+
+  it.each(['==1.2.2', '==1.2.*', '==1.*', '~=1.0', '>=0.28', '>=1.0,<2', '<=1.2'])('accepts flet%s', async (specifier) => {
+    await expect(check([{ name: 'requirements.txt', content: `flet${specifier}` }, { name: 'main.py' }])).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['requirements.txt', 'requests\nflet\n'],
+    ['pyproject.toml', '[tool.flet.app]\npath = "app"\n\n[project]\ndependencies = ["flet>=1.0"]'],
+  ])('accepts a Flet project described by %s', async (name, content) => {
+    await expect(check([{ name, content }, { name: 'main.py' }])).resolves.toBeUndefined();
+  });
+
   it.each([
     ['not-Gradle', [{ name: 'notes.txt' }], 'not a Gradle project'],
     ['web app', [{ name: 'web/package.json', content: '{"devDependencies":{"vite":"1"}}' }, { name: 'ml/train.py' }], 'does not wrap websites'],
@@ -106,7 +126,13 @@ describe('pre-flight check', () => {
     ['old Expo', [{ name: 'package.json', content: '{"dependencies":{"expo":"~52.0.0"}}' }], 'Expo SDK 58'],
     ['Expo without a package name', expo({ name: 'app.json', content: '{"expo":{"name":"x"}}' }), 'expo.android.package'],
     ['Expo with a yarn lock', expo({ name: 'app.json', content: appJson }, { name: 'yarn.lock' }), 'only npm'],
-    ['Flet', [{ name: 'requirements.txt', content: 'flet==1.0' }], 'Milestone 5'],
+    ['old Flet', [{ name: 'requirements.txt', content: 'flet==0.28.3' }, { name: 'main.py' }], 'Flet 1.2'],
+    ['Flet below 1.0', [{ name: 'pyproject.toml', content: 'dependencies = ["flet[all]<1"]' }, { name: 'main.py' }], 'Flet 1.2'],
+    ['Flet capped below 1.2', [{ name: 'requirements.txt', content: 'flet>=1.0,<1.2' }, { name: 'main.py' }], 'Flet 1.2'],
+    ['Flet on an old Python', flet('==3.12.*'), 'Python 3.14'],
+    ['Flet capped below 3.14', flet('>=3.10,<3.14'), 'Python 3.14'],
+    ['Flet without an entry point', [{ name: 'requirements.txt', content: 'flet' }], 'main.py'],
+    ['other Python', [{ name: 'requirements.txt', content: 'flet-like==1\nflask' }], 'not a Gradle project'],
     ['library-only', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'java' }" }], 'no Android application'],
     ['old SDK', [{ name: 'settings.gradle' }, { name: 'build.gradle', content: "plugins { id 'com.android.application' }\nandroid { compileSdkVersion 30 }" }], 'compileSdk 30'],
     ['comma folder', [{ name: 'a,b/settings.gradle' }], 'comma'],
