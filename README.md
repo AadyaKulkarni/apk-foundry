@@ -45,8 +45,8 @@ reproduced from the workflows. Runners vary, so treat them as rough.
 
 | | runc | gVisor |
 |---|---|---|
-| Gradle sample, cold image | 86 s | — |
-| Gradle sample, warm dependency cache | 74 s | — |
+| Gradle sample, cold image (two runs) | 86 s, 97 s | — |
+| Gradle sample, warm dependency cache | 74 s, 89 s | — |
 | Expo sample (two runs each) | 315 s, 478 s | 738 s, 554 s |
 | Flet sample | 273 s | 623 s |
 

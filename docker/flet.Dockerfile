@@ -46,7 +46,7 @@ RUN export HOME=/home/builder JAVA_HOME=/opt/jdk21 PATH=/home/builder/flutter/${
  && printf 'org.gradle.daemon=false\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' > "$GRADLE_USER_HOME/gradle.properties" \
  && git config --global --add safe.directory '*' \
  && cd /tmp/sample \
- && n=0; until /opt/flet-venv/bin/flet build apk --yes --no-rich-output --arch arm64-v8a; do \
+ && n=0; until timeout -k 30 1800 /opt/flet-venv/bin/flet build apk --yes --no-rich-output --arch arm64-v8a; do \
       n=$((n+1)); [ "$n" -ge 3 ] && exit 1; \
       echo "warm-up build failed (attempt $n). A package registry may be unreachable; retrying in 60s."; \
       sleep 60; \
