@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { Worker } from 'bullmq';
 import type { Config } from './config.ts';
 import { isTerminal, Store, type Artifact, type State } from './db.ts';
+import { explain } from './explain.ts';
+import { parseBuildLog, parseEgress, type JobMetrics } from './metrics.ts';
 import { Logs } from './logs.ts';
 import { buildQueue, enqueue, signQueueName } from './queue.ts';
 import type { Runner } from './runner.ts';
@@ -10,6 +12,8 @@ import { scrubber } from './scrub.ts';
 import { createStorage, unsignedKey } from './storage.ts';
 
 const MAX_LINES = 20_000;
+/** Lines the build script prints about itself, kept for the metrics. */
+const REPORTED = /^(?:project kind: |peak memory: |OK in \d|FAILED after \d)/;
 
 export const jobDir = (config: Config, id: string) => join(config.dataDir, 'jobs', id);
 // One output folder per attempt, so a leftover process cannot write into a newer one.
@@ -120,6 +124,7 @@ export async function startWorker(config: Config, runner: Runner) {
     }, 500);
 
     let code: number;
+    const reported: string[] = [];
     try {
       const project = (await readFile(join(dir, 'project'), 'utf8')).trim();
       code = await runner.run({
@@ -127,7 +132,10 @@ export async function startWorker(config: Config, runner: Runner) {
         out,
         name: `${containerPrefix(id)}a${attempt}`,
         cancelFile,
-        onLine: writer.line,
+        onLine(line) {
+          if (reported.length < 20 && REPORTED.test(line)) reported.push(line);
+          writer.line(line);
+        },
       });
     } catch (error) {
       writer.line(`worker error: ${(error as Error).message}`);
@@ -135,6 +143,13 @@ export async function startWorker(config: Config, runner: Runner) {
     } finally {
       clearInterval(watch);
     }
+
+    // What the build cost. The proxy's log is read before it is removed with the rest.
+    const egress = await readFile(join(out, 'egress.log'), 'utf8').catch(() => undefined);
+    const metrics: JobMetrics = { ...parseBuildLog(reported), ...parseEgress(egress ?? '') };
+    // A Gradle build that reached no registry was covered by the read-only cache.
+    if (metrics.kind === 'gradle' && egress !== undefined) metrics.cached = metrics.registryRequests === 0;
+    await store.recordMetrics(id, metrics).catch((error) => console.error('metrics:', error.message));
 
     // The runner's raw logs are unscrubbed, so they are not kept.
     await rm(join(out, 'build.log'), { force: true });
@@ -171,6 +186,11 @@ export async function startWorker(config: Config, runner: Runner) {
       }
     }
     await writer.close();
+    if (result.state === 'FAILED' || result.state === 'TIMED_OUT') {
+      const log = await readFile(join(dir, 'build.log'), 'utf8').catch(() => '');
+      const reason = log ? await explain(config, log, code) : undefined;
+      if (reason) await store.recordExplanation(id, reason).catch((error) => console.error('explain:', error.message));
+    }
     if (await store.finish(id, attempt, result.state, { exitCode: code, error: result.error })) {
       await logs.end(id, result.state);
       await rm(join(dir, 'source'), { recursive: true, force: true });

@@ -34,6 +34,8 @@
     <section id="detail" hidden>
       <h2 id="title"></h2>
       <p><span id="state" class="badge"></span> <span id="error"></span></p>
+      <div id="why" hidden><h3>What went wrong</h3><p id="reason"></p><pre id="evidence"></pre><small id="whofrom"></small></div>
+      <p id="cost" class="muted"></p>
       <div id="downloads"></div>
       <button id="cancel" class="quiet" hidden>Cancel build</button>
       <pre id="log" aria-label="Build log"></pre>
@@ -42,6 +44,13 @@
     <section>
       <h2>Your builds</h2>
       <ul id="jobs"></ul>
+    </section>
+
+    <section>
+      <h2>Server metrics</h2>
+      <dl id="metrics"></dl>
+      <p class="muted"><small>Across every build on this server. The same numbers in
+        <a href="/metrics">Prometheus format</a>.</small></p>
     </section>
   </div>
 </main>

@@ -1,0 +1,12 @@
+# TLS, and the only part of this deployment that faces the internet.
+# Caddy gets a certificate by itself. Replace the name with your own.
+apk-foundry.example.com {
+	encode zstd gzip
+	# Live logs are server-sent events: they must not be buffered.
+	reverse_proxy 127.0.0.1:8090 {
+		flush_interval -1
+	}
+	# /metrics needs a token of its own; keep it off the public internet as well.
+	@metrics path /metrics
+	respond @metrics 404
+}

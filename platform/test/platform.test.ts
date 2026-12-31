@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/api.ts';
 import { loadConfig, type Config } from '../src/config.ts';
 import { Store } from '../src/db.ts';
+import type { Summary } from '../src/metrics.ts';
 import { buildQueue, enqueue, signQueueName } from '../src/queue.ts';
 import { startSigner } from '../src/signer.ts';
 import { startWorker } from '../src/worker.ts';
@@ -25,6 +26,7 @@ const env = {
   APKF_TOKENS: `alice:${ALICE},bob:${BOB}`,
   APKF_QUEUE: `apkf-test-${randomUUID().slice(0, 8)}`,
   APKF_DATA_DIR: await mkdtemp(join(tmpdir(), 'apkf-it-')),
+  APKF_METRICS_TOKEN: 'scrape-token-0123456789',
 };
 const config: Config = { ...loadConfig(env), lockDurationMs: 2000, reconcileMs: 1000 };
 
@@ -169,7 +171,8 @@ describe('builds', () => {
     await startFake();
     const id = await submit('ok');
     const seen = await events(id);
-    expect(seen.map((e) => e.data)).toEqual(['fake build: ok', 'BUILD SUCCESSFUL',
+    expect(seen.map((e) => e.data)).toEqual(['fake build: ok', 'project kind: gradle', 'BUILD SUCCESSFUL',
+      'peak memory: 1234 MiB', 'OK in 7s.',
       'build finished; waiting for the signer', expect.stringMatching(/^signed app-release\.apk/), 'COMPLETED']);
     const job = await waitFor(id, 'COMPLETED');
     expect(job.artifacts).toEqual([expect.objectContaining({ name: 'app-release.apk', package: DEFAULT_PACKAGE })]);
@@ -226,6 +229,67 @@ describe('builds', () => {
       expect(text).toContain('[redacted]');
       expect(text).not.toMatch(/hunter2|ghp_/);
     }
+  });
+});
+
+describe('metrics and explanations', () => {
+  const metrics = async (id: string) => ((await (await call(`/api/jobs/${id}`)).json()) as
+    { metrics: Record<string, unknown>; explanation: { summary: string; source: string } | null });
+
+  it('records what a build cost, and aggregates it', async () => {
+    await startFake();
+    const id = await submit('downloads');
+    await waitFor(id, 'COMPLETED');
+    expect((await metrics(id)).metrics).toMatchObject({
+      kind: 'gradle', buildSeconds: 7, peakMemoryMiB: 1234,
+      registryRequests: 1, registryBytes: 4096, deniedRequests: 1,
+      hosts: ['repo.maven.apache.org'], cached: false,
+    });
+
+    const summary = (await (await call('/api/metrics')).json()) as Summary;
+    expect(summary.jobs).toMatchObject({ total: 1, byState: { COMPLETED: 1 } });
+    expect(summary.byKind).toEqual([expect.objectContaining({ kind: 'gradle', builds: 1, peakMemoryMiB: 1234 })]);
+    expect(summary.byKind[0].buildSeconds.p50).toBe(7);
+    expect(summary.cache).toEqual({ gradleBuilds: 1, servedFromCache: 0, hitRate: 0 });
+    expect(summary.egress).toMatchObject({ registryRequests: 1, deniedRequests: 1 });
+    expect(summary.endToEnd.p50).toBeGreaterThanOrEqual(0);
+  });
+
+  it('counts a build that reached no registry as served from the cache', async () => {
+    await startFake();
+    await waitFor(await submit('ok'), 'COMPLETED');
+    const summary = (await (await call('/api/metrics')).json()) as Summary;
+    expect(summary.cache).toEqual({ gradleBuilds: 1, servedFromCache: 1, hitRate: 1 });
+  });
+
+  it('explains a failed build from its log', async () => {
+    await startFake();
+    const id = await submit('compile-error');
+    await waitFor(id, 'FAILED');
+    expect((await metrics(id)).explanation).toEqual({
+      summary: expect.stringContaining('Java does not compile: Main.java line 12'),
+      evidence: expect.stringContaining('cannot find symbol'),
+      source: 'rules',
+    });
+  });
+
+  it('says nothing about a failure it cannot read', async () => {
+    await startFake();
+    const id = await submit('fail');
+    await waitFor(id, 'FAILED');
+    expect((await metrics(id)).explanation).toBeNull();
+  });
+
+  it('serves the Prometheus format to a scraper, and to nobody else', async () => {
+    await startFake();
+    await waitFor(await submit('ok'), 'COMPLETED');
+    const scrape = await fetch(`${base}/metrics`, { headers: as('scrape-token-0123456789') });
+    expect(scrape.status).toBe(200);
+    expect(scrape.headers.get('content-type')).toContain('text/plain');
+    expect(await scrape.text()).toContain('apkf_jobs_total{state="COMPLETED"} 1');
+    expect((await fetch(`${base}/metrics`)).status).toBe(401);
+    expect((await call('/metrics', 'wrong-token-000000000')).status).toBe(401);
+    expect((await call('/metrics')).status).toBe(200);
   });
 });
 

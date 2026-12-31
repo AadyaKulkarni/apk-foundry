@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { BadApk, parseBadging, parseFingerprint } from '../src/apktool.ts';
 import { loadConfig, parseTokens } from '../src/config.ts';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { explain, explainFromRules } from '../src/explain.ts';
 import { archiveUrl } from '../src/github.ts';
+import { parseBuildLog, parseEgress, prometheus } from '../src/metrics.ts';
 import { findProjectRoot, preflight } from '../src/preflight.ts';
 import { scrubber } from '../src/scrub.ts';
 import { createStorage } from '../src/storage.ts';
@@ -232,5 +237,145 @@ describe('signing helpers', () => {
     expect((await storage.open('signed/job/a.apk'))!.size).toBe(1);
     await storage.remove('signed/job');
     expect(await storage.open('signed/job/a.apk')).toBeUndefined();
+  });
+});
+
+describe('build metrics', () => {
+  const log = ['fake build', 'project kind: flet', 'peak memory: 9709 MiB', 'OK in 273s. APK in /out'];
+
+  it('reads what the build reported about itself', () => {
+    expect(parseBuildLog(log)).toEqual({ kind: 'flet', peakMemoryMiB: 9709, buildSeconds: 273 });
+  });
+
+  it('ignores lines a build could forge from its own output', () => {
+    expect(parseBuildLog(['x project kind: gradle', 'peak memory: lots MiB', 'OK in -5s.'])).toEqual({});
+  });
+
+  it('counts allowed and refused requests from the proxy log', () => {
+    const egress = [
+      '1766 102 172.18.0.3 TCP_TUNNEL/200 51234 CONNECT repo.maven.apache.org:443 - HIER_DIRECT/1.1.1.1 -',
+      '1767 1 172.18.0.3 TCP_DENIED/403 3879 CONNECT pub.dev:443 - HIER_NONE/- text/html',
+      '1768 50 172.18.0.3 TCP_TUNNEL/200 1024 CONNECT dl.google.com:443 - HIER_DIRECT/2.2.2.2 -',
+      'rubbish',
+    ].join('\n');
+    expect(parseEgress(egress)).toEqual({
+      registryRequests: 2,
+      registryBytes: 52258,
+      deniedRequests: 1,
+      hosts: ['dl.google.com', 'repo.maven.apache.org'],
+    });
+  });
+
+  it('writes the Prometheus format with escaped labels', () => {
+    const zero = { p50: 0, p95: 0, max: 0 };
+    const text = prometheus({
+      windowHours: 168,
+      jobs: { total: 2, byState: { COMPLETED: 1, FAILED: 1 } },
+      queueWait: { p50: 2, p95: 9, max: 9 },
+      endToEnd: zero,
+      byKind: [{ kind: 'gradle', builds: 2, buildSeconds: { p50: 60, p95: 90, max: 90 }, peakMemoryMiB: 1200 }],
+      cache: { gradleBuilds: 2, servedFromCache: 1, hitRate: 0.5 },
+      failures: [{ reason: 'a "quoted" reason', count: 1 }],
+      egress: { registryRequests: 7, deniedRequests: 1, registryMiB: 3 },
+    });
+    expect(text).toContain('apkf_jobs_total{state="COMPLETED"} 1');
+    expect(text).toContain('apkf_queue_wait_seconds{quantile="0.95"} 9');
+    expect(text).toContain('apkf_build_seconds{kind="gradle",quantile="0.5"} 60');
+    expect(text).toContain('apkf_dependency_cache_hit_ratio 0.5');
+    expect(text).toContain('apkf_failures_total{reason="a \\"quoted\\" reason"} 1');
+    expect(text.endsWith('\n')).toBe(true);
+  });
+});
+
+describe('explaining a failure', () => {
+  const rules = (log: string, code: number | null = 65) => explainFromRules(log, code)?.summary ?? '';
+
+  it.each([
+    ['CONNECT refused by proxy: HTTP/1.1 403 Forbidden', 'does not allow'],
+    ['> Could not find com.example:widget:1.2.3.', 'com.example:widget:1.2.3'],
+    ['java.lang.OutOfMemoryError: Java heap space', 'out of memory'],
+    ['AAPT: error: resource string/missing not found.', 'resource string/missing not found'],
+    ['/src/Main.java:12: error: cannot find symbol', 'Java does not compile: Main.java line 12'],
+    ['e: file:///work/App.kt:8:5 unresolved reference', 'Kotlin does not compile: App.kt line 8'],
+    ['Unsupported class file major version 68', 'different Java version'],
+    ['npm error ERESOLVE could not resolve', 'npm packages failed'],
+    ['Error building Flet app - see the log', 'Packaging the Python app failed'],
+    ["Execution failed for task ':app:lintVitalRelease'.", ':app:lintVitalRelease'],
+  ])('matches %s', (line, expected) => {
+    expect(rules(`noise\n${line}\nmore noise`)).toContain(expected);
+  });
+
+  it('prefers the specific cause over the Gradle task name', () => {
+    const log = "Execution failed for task ':app:compile'.\n> Could not find com.example:widget:1.0";
+    expect(rules(log)).toContain('com.example:widget:1.0');
+  });
+
+  it('explains the exit code when the log says nothing', () => {
+    expect(rules('nothing useful here', 124)).toContain('time limit');
+    expect(rules('nothing useful here', 137)).toContain('memory');
+    expect(explainFromRules('nothing useful here', 65)).toBeUndefined();
+  });
+
+  it('only looks at the end of a long log', () => {
+    const filler = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
+    expect(rules(`java.lang.OutOfMemoryError\n${filler}`)).toBe('');
+  });
+
+  it('keeps the matched line as evidence', () => {
+    expect(explainFromRules('AAPT: error: bad value', 65)?.evidence).toBe('AAPT: error: bad value');
+  });
+});
+
+describe('asking a model', () => {
+  const log = 'FAILURE: Build failed\nsomething unusual happened';
+  const serve = async (handler: (request: IncomingMessage, response: ServerResponse) => void) => {
+    const server = createServer(handler).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    return {
+      config: { ...loadConfig({}), llm: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'test-key', model: 'm' } },
+      close: () => new Promise((resolve) => server.close(resolve)),
+    };
+  };
+
+  it('uses the answer, and sends only the scrubbed log tail', async () => {
+    let seen: Record<string, unknown> = {};
+    const { config, close } = await serve(async (request, response) => {
+      seen = JSON.parse(await new Promise<string>((resolve) => {
+        let body = '';
+        request.on('data', (chunk) => { body += chunk; });
+        request.on('end', () => resolve(body));
+      }));
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ choices: [{ message: { content: 'The build ran out of disk space.' } }] }));
+    });
+    try {
+      const answer = await explain(config, `${log}\npassword=hunter2hunter2`, 65);
+      expect(answer).toEqual({ summary: 'The build ran out of disk space.', source: 'model' });
+      expect(seen.model).toBe('m');
+      expect(JSON.stringify(seen)).toContain('something unusual happened');
+      expect(JSON.stringify(seen)).not.toContain('hunter2');
+    } finally {
+      await close();
+    }
+  });
+
+  it('falls back to the rules when the endpoint fails', async () => {
+    const { config, close } = await serve((_request, response) => {
+      response.statusCode = 500;
+      response.end('nope');
+    });
+    try {
+      const answer = await explain(config, 'java.lang.OutOfMemoryError: Java heap space', 65);
+      expect(answer?.source).toBe('rules');
+      expect(answer?.summary).toContain('out of memory');
+    } finally {
+      await close();
+    }
+  });
+
+  it('is not called at all when no model is configured', async () => {
+    const config = { ...loadConfig({}), llm: undefined };
+    expect(await explain(config, 'AAPT: error: bad value', 65)).toMatchObject({ source: 'rules' });
   });
 });

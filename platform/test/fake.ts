@@ -16,6 +16,18 @@ export const fakeRunner: Runner = {
     const behaviour = (await readFile(join(project, 'behaviour.txt'), 'utf8')).trim();
     const attempt = Number(name.slice(name.lastIndexOf('a') + 1));
     onLine(`fake build: ${behaviour}`);
+    onLine('project kind: gradle');
+    // The real runner leaves the proxy's access log beside the output.
+    await writeFile(join(out, 'egress.log'), behaviour === 'downloads'
+      ? '1 2 10.0.0.2 TCP_TUNNEL/200 4096 CONNECT repo.maven.apache.org:443 - HIER_DIRECT/1.2.3.4 -\n'
+        + '1 2 10.0.0.2 TCP_DENIED/403 0 CONNECT evil.test:443 - HIER_NONE/- text/html\n'
+      : '');
+    if (behaviour === 'compile-error') {
+      onLine('> Task :app:compileReleaseJavaWithJavac FAILED');
+      onLine('/work/project/app/src/main/java/com/example/Main.java:12: error: cannot find symbol');
+      onLine('FAILED after 9s (exit code 65). See /out/build.log');
+      return 65;
+    }
     if (behaviour === 'fail') return 65;
     if (behaviour === 'timeout') return 124;
     if (behaviour === 'broken' || (behaviour === 'flaky' && attempt === 1)) return 2;
@@ -34,6 +46,8 @@ export const fakeRunner: Runner = {
     await writeFile(join(out, UNSIGNED), apk);
     await writeFile(join(out, 'SHA256SUMS'), `${createHash('sha256').update(apk).digest('hex')}  ${UNSIGNED}\n`);
     onLine('BUILD SUCCESSFUL');
+    onLine('peak memory: 1234 MiB');
+    onLine('OK in 7s.');
     return 0;
   },
 };

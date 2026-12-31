@@ -1,0 +1,24 @@
+[Unit]
+Description=apk-foundry build worker
+After=network-online.target docker.service postgresql.service redis-server.service
+Requires=docker.service
+
+[Service]
+User=apkf
+# Starting build containers needs the Docker socket. This is equivalent to root
+# on this host, which is why the worker runs as its own service and holds no keys.
+SupplementaryGroups=docker
+WorkingDirectory=/opt/apk-foundry/platform
+EnvironmentFile=/etc/apk-foundry/apkf.env
+ExecStart=/usr/bin/npm run worker
+# Long enough for the build in progress to finish rather than being killed.
+KillSignal=SIGTERM
+TimeoutStopSec=2700
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+ReadWritePaths=/var/lib/apk-foundry
+
+[Install]
+WantedBy=multi-user.target
