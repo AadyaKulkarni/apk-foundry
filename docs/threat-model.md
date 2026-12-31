@@ -2,7 +2,7 @@
 
 ## Assumption
 
-Every submitted project is hostile. Gradle build scripts are arbitrary code, so "building" means running a stranger's program.
+Every submitted project is hostile. Gradle build scripts and npm lifecycle scripts are arbitrary code, so "building" means running a stranger's program.
 
 ## What we protect
 
@@ -74,5 +74,7 @@ Limits: the signer, worker and API run on one machine as one operating system us
 - A build can lie about its own result, because the exit status is written inside the sandbox. It cannot affect other builds. The signer reads each APK's package name itself.
 - Allowed registries accept requests from anyone, so a build can leak small amounts of its own data in request paths.
 - Packages from public registries are not vetted.
+- The npm registry is on the allow-list for every build. A build holding its own npm token could publish data there.
+- Expo builds get more memory (10 GB), disk and processes. The same sandbox rules apply, but the attack tests run only in the Android image with its smaller limits.
 - The Docker daemon and host operating system are outside this model. Keep them patched.
 - These tests cover a fixed list of attacks. Passing them is not proof of security.

@@ -104,7 +104,6 @@ jobs:
           runsc --version
       - name: Build the images (cold)
         run: |
-          docker buildx imagetools inspect node:24-bookworm-slim | head -4
           start=$(date +%s)
           docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t apk-foundry/android-builder:m5 docker
           docker build -t apk-foundry/egress-proxy:m5 docker/proxy

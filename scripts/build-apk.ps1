@@ -69,6 +69,7 @@ $projectPath = (Resolve-Path -LiteralPath $Project).Path
 if ($projectPath.Contains(",")) { Stop-Setup "The project path must not contain a comma." }
 
 $expo = $false
+$tmpSize = "512m"
 $packageJson = Join-Path $projectPath "package.json"
 if (-not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle")) -and
     -not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle.kts")) -and
@@ -77,6 +78,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle")) -an
     try { $expo = [bool](Get-Content -LiteralPath $packageJson -Raw | ConvertFrom-Json).dependencies.expo } catch { }
 }
 if ($expo) {
+    $tmpSize = "1g"
     if (-not $UseRegistries) { Stop-Setup "Expo projects need -UseRegistries, because npm packages are downloaded during the build." }
     $limits = docker info --format '{{.NCPU}} {{.MemTotal}}'
     $hostCpus = [int]"$limits".Split(' ')[0]
@@ -129,7 +131,7 @@ $dockerArgs = @(
     "--memory", $Memory, "--memory-swap", $Memory, "--cpus", "$Cpus", "--pids-limit", "$Pids",
     "--ulimit", "nofile=4096:4096",
     "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=1",
-    "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=1g",
+    "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=$tmpSize",
     "--tmpfs", "/work:$owned,exec,size=$WorkSize",
     "--tmpfs", "/home/builder:$owned,exec,size=$HomeSize",
     "--tmpfs", "/out:$owned,noexec,size=512m",
