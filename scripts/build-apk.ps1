@@ -32,6 +32,7 @@ param(
     [switch]$Rebuild,
     [string]$Image = "apk-foundry/android-builder:m5",
     [string]$ExpoImage = "apk-foundry/expo-builder:m5",
+    [string]$FletImage = "apk-foundry/flet-builder:m5",
     [string]$ProxyImage = "apk-foundry/egress-proxy:m5"
 )
 
@@ -77,20 +78,31 @@ if (-not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle")) -an
     # An unreadable file is left for the build to reject.
     try { $expo = [bool](Get-Content -LiteralPath $packageJson -Raw | ConvertFrom-Json).dependencies.expo } catch { }
 }
-if ($expo) {
+$flet = $false
+if (-not $expo -and
+    -not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle")) -and
+    -not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle.kts"))) {
+    foreach ($name in "pyproject.toml", "requirements.txt") {
+        $file = Join-Path $projectPath $name
+        if ((Test-Path -LiteralPath $file) -and
+            (Select-String -LiteralPath $file -Pattern '(^|["''\s])flet([^a-z0-9_-]|$)' -Quiet)) { $flet = $true }
+    }
+}
+if ($expo -or $flet) {
     $tmpSize = "1g"
-    if (-not $UseRegistries) { Stop-Setup "Expo projects need -UseRegistries, because npm packages are downloaded during the build." }
+    if (-not $UseRegistries) { Stop-Setup "Expo and Flet projects need -UseRegistries, because packages are downloaded during the build." }
     $limits = docker info --format '{{.NCPU}} {{.MemTotal}}'
     $hostCpus = [int]"$limits".Split(' ')[0]
     $hostGb = [math]::Round([long]"$limits".Split(' ')[1] / 1GB, 1)
-    if (-not $PSBoundParameters.ContainsKey("Memory")) { $Memory = "10g" }
+    $needGb = if ($flet) { 12 } else { 10 }
+    if (-not $PSBoundParameters.ContainsKey("Memory")) { $Memory = "${needGb}g" }
     if (-not $PSBoundParameters.ContainsKey("Cpus")) { $Cpus = [math]::Min(4, $hostCpus) }
     if (-not $PSBoundParameters.ContainsKey("Pids")) { $Pids = 4096 }
     if (-not $PSBoundParameters.ContainsKey("WorkSize")) { $WorkSize = "4g" }
-    if (-not $PSBoundParameters.ContainsKey("HomeSize")) { $HomeSize = "4g" }
+    if (-not $PSBoundParameters.ContainsKey("HomeSize")) { $HomeSize = if ($flet) { "6g" } else { "4g" } }
     if (-not $PSBoundParameters.ContainsKey("TimeoutSeconds")) { $TimeoutSeconds = 2400 }
-    if ($hostGb -lt 10) {
-        Write-Host "warning: Docker has $hostGb GB of memory. Expo builds may run out; give it 10 GB or more."
+    if ($hostGb -lt $needGb) {
+        Write-Host "warning: Docker has $hostGb GB of memory. This build may run out; give it $needGb GB or more."
     }
 }
 
@@ -112,6 +124,17 @@ if ($expo -and ($Rebuild -or -not (docker images -q $ExpoImage))) {
     docker build --build-arg "BASE=$Image" --build-context "sample=$sample" -t $ExpoImage `
         -f (Join-Path $PSScriptRoot "../docker/expo.Dockerfile") (Join-Path $PSScriptRoot "../docker")
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Expo image build failed." }
+}
+if ($flet -and ($Rebuild -or -not (docker images -q $FletImage))) {
+    if (-not $AcceptAndroidSdkLicense) {
+        Stop-Setup ("missing image $FletImage. Build it once: .\scripts\build-apk.ps1 -Project .\samples\hello-flet " +
+            "-UseRegistries -AcceptAndroidSdkLicense")
+    }
+    Write-Host "Building $FletImage (many GB; this takes a long while)..."
+    $sample = Join-Path $PSScriptRoot "../samples/hello-flet"
+    docker build --build-arg "BASE=$Image" --build-context "sample=$sample" -t $FletImage `
+        -f (Join-Path $PSScriptRoot "../docker/flet.Dockerfile") (Join-Path $PSScriptRoot "../docker")
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Flet image build failed." }
 }
 if ($UseRegistries -and ($Rebuild -or -not (docker images -q $ProxyImage))) {
     docker build -t $ProxyImage (Join-Path $PSScriptRoot "../docker/proxy")
@@ -154,9 +177,11 @@ try {
         docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated $net | Out-Null
         if ($LASTEXITCODE -ne 0) { Stop-Setup "Could not create the build network." }
         docker network create $external | Out-Null
+        # Python and pub registries are only opened for Flet builds.
+        $squid = if ($flet) { "/etc/squid/squid-flet.conf" } else { "/etc/squid/squid.conf" }
         docker run -d --name $proxy --network $external --read-only --cap-drop ALL `
             --security-opt no-new-privileges --memory 256m --pids-limit 128 --ulimit nofile=4096:4096 `
-            --tmpfs "/tmp:rw,nosuid,nodev,size=64m,mode=1777" $ProxyImage | Out-Null
+            --tmpfs "/tmp:rw,nosuid,nodev,size=64m,mode=1777" $ProxyImage -N -f $squid | Out-Null
         if ($LASTEXITCODE -ne 0) { Stop-Setup "Could not start the proxy." }
         docker network connect $net $proxy
         if ($LASTEXITCODE -ne 0) { Stop-Setup "Could not attach the proxy." }
@@ -175,7 +200,7 @@ try {
     } else {
         $dockerArgs += @("--network", "none")
     }
-    $dockerArgs += if ($expo) { $ExpoImage } else { $Image }
+    $dockerArgs += if ($flet) { $FletImage } elseif ($expo) { $ExpoImage } else { $Image }
 
     docker @dockerArgs | Out-Null
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Could not create the build container." }

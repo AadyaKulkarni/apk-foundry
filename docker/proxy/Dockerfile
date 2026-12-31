@@ -3,6 +3,12 @@ FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131c
 RUN apt-get update \
  && apt-get install -y --no-install-recommends squid \
  && rm -rf /var/lib/apt/lists/*
-COPY --chmod=0644 squid.conf allowed-domains.txt /etc/squid/
+COPY --chmod=0644 squid.conf allowed-domains.txt flet-domains.txt /etc/squid/
+# A second configuration for Flet builds, which also need the Python and pub registries.
+RUN sed 's#"/etc/squid/allowed-domains.txt"#"/etc/squid/allowed-domains.txt" "/etc/squid/flet-domains.txt"#' \
+      /etc/squid/squid.conf > /etc/squid/squid-flet.conf \
+ && chmod 0644 /etc/squid/squid-flet.conf \
+ && grep -q flet-domains /etc/squid/squid-flet.conf
 USER proxy
-ENTRYPOINT ["squid", "-N", "-f", "/etc/squid/squid.conf"]
+ENTRYPOINT ["squid"]
+CMD ["-N", "-f", "/etc/squid/squid.conf"]
