@@ -118,13 +118,12 @@ elif [[ $kind == expo ]]; then
 fi
 
 if [[ $kind == flet ]]; then
-  # Flutter and its tools write into their own folders, so the home directory gets a
-  # link to every file in the image's seed, and real copies of the ones they rewrite.
+  # Flutter and its tools write into their own folders, so the home directory is
+  # filled from the image's seed: links for the big files, which are only read, and
+  # real copies of the small ones, which get rewritten.
   cp -as /opt/flet-seed/. "$HOME/"
-  real() { cp --remove-destination "/opt/flet-seed/${1#"$HOME"/}" "$1" && chmod u+w "$1"; }
-  while IFS= read -r -d '' link; do real "$link"; done < <(
-    find "$HOME"/flutter/*/bin -maxdepth 3 -type l -size -4096k -not -path '*/dart-sdk/*' -print0
-    find "$HOME"/.config "$HOME"/.dart-tool "$HOME"/.flutter* -type l -print0 2> /dev/null)
+  (cd /opt/flet-seed && find . -type f -size -1024k -print0 | xargs -0 cp --parents --remove-destination -t "$HOME/")
+  echo "home folder prepared: $(du -sm "$HOME" | cut -f1) MB"
 
   flutter=("$HOME"/flutter/*)
   export PATH="${flutter[0]}/bin:$PATH" JAVA_HOME=/opt/jdk21 PIP_NO_CACHE_DIR=1 \

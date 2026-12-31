@@ -58,6 +58,8 @@ RUN mkdir -p /opt/flet-cache \
       /home/builder/java /home/builder/flutter/*/bin/cache/lockfile \
  && find /home/builder/.gradle/wrapper -name '*.lck' -delete \
  && find /home/builder/.gradle/wrapper -name '*.zip' -delete \
+ && rm -rf /home/builder/flutter/*/packages/flutter_tools/gradle/build \
+      /home/builder/flutter/*/packages/flutter_tools/gradle/.gradle /home/builder/flutter/*/packages/flutter_tools/gradle/.kotlin \
  && mv /home/builder /opt/flet-seed \
  && chown -R root:root /opt/flet-seed \
  && chmod -R a+rX /opt/flet-seed \
