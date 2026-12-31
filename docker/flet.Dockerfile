@@ -58,6 +58,8 @@ RUN mkdir -p /opt/flet-cache \
       /home/builder/java /home/builder/flutter/*/bin/cache/lockfile \
  && find /home/builder/.gradle/wrapper -name '*.lck' -delete \
  && find /home/builder/.gradle/wrapper -name '*.zip' -delete \
+ && rm -rf /home/builder/.pub-cache/hosted/pub.dev/serious_python_android-*/android/src/main/assets \
+      /home/builder/.pub-cache/hosted/pub.dev/serious_python_android-*/android/src/main/jniLibs \
  && rm -rf /home/builder/flutter/*/packages/flutter_tools/gradle/build \
       /home/builder/flutter/*/packages/flutter_tools/gradle/.gradle /home/builder/flutter/*/packages/flutter_tools/gradle/.kotlin \
  && mv /home/builder /opt/flet-seed \
