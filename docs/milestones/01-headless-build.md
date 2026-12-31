@@ -53,6 +53,7 @@ CI runs the same test with PowerShell 7 on Linux. It has **not** been run on Win
 | You see | Cause and fix |
 |---|---|
 | `Docker is not running` | Start Docker Desktop and wait for it |
+| `java.lang.OutOfMemoryError: Java heap space` while the image is being built | Docker has too little memory. Give it 6 GB or more in Settings, Resources, Memory, or in `.wslconfig` on the WSL2 backend |
 | Exit 137 | Out of memory. Give Docker more, or close other apps |
 | Exit 124 | Over 15 minutes. Raise `-TimeoutSeconds` |
 | `No cached version of ...` | The dependency is not in the image. Use `-UseRegistries` |
