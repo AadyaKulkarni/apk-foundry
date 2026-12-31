@@ -1,8 +1,10 @@
 name: ci
 on:
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "deploy/**"]
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "deploy/**"]
 permissions:
   contents: read
 concurrency:
@@ -11,7 +13,8 @@ concurrency:
 jobs:
   sandbox:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Enough for a warm-up build to use all three of its attempts and still run the tests.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

@@ -44,12 +44,12 @@ FROM tools AS warmup
 COPY --from=sample . /tmp/sample
 RUN cd /tmp/sample \
  && export CI=1 EXPO_NO_TELEMETRY=1 \
- && n=0; until npm ci --no-audit --no-fund; do \
+ && n=0; until timeout -k 30 900 npm ci --no-audit --no-fund; do \
       n=$((n+1)); [ "$n" -ge 3 ] && exit 1; \
       echo "npm ci failed (attempt $n); retrying in 60s."; sleep 60; \
     done \
  && EXPO_OFFLINE=1 npx --no-install expo prebuild --platform android --no-install --template /opt/expo/template.tgz \
- && n=0; until env -u GRADLE_RO_DEP_CACHE NODE_ENV=production /opt/gradle-expo/bin/gradle -p android -g /tmp/gradle-home \
+ && n=0; until timeout -k 30 1800 env -u GRADLE_RO_DEP_CACHE NODE_ENV=production /opt/gradle-expo/bin/gradle -p android -g /tmp/gradle-home \
       --no-daemon --console=plain '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g' -PreactNativeArchitectures=arm64-v8a,armeabi-v7a assembleRelease; do \
       n=$((n+1)); [ "$n" -ge 3 ] && exit 1; \
       echo "warm-up build failed (attempt $n). A package registry may be unreachable; retrying in 60s."; \
