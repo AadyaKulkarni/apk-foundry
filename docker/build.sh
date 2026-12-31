@@ -126,7 +126,7 @@ if [[ $kind == flet ]]; then
   echo "home folder prepared: $(du -sm "$HOME" | cut -f1) MB"
 
   flutter=("$HOME"/flutter/*)
-  export PATH="${flutter[0]}/bin:$PATH" JAVA_HOME=/opt/jdk21 PIP_NO_CACHE_DIR=1 \
+  export PATH="${flutter[0]}/bin:$PATH" JAVA_HOME=/opt/jdk21 PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
     HTTP_PROXY="http://$PROXY_HOST:3128" HTTPS_PROXY="http://$PROXY_HOST:3128" \
     http_proxy="http://$PROXY_HOST:3128" https_proxy="http://$PROXY_HOST:3128"
   git config --global --add safe.directory '*'

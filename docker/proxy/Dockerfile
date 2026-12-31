@@ -5,7 +5,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --chmod=0644 squid.conf allowed-domains.txt flet-domains.txt /etc/squid/
 # A second configuration for Flet builds, which also need the Python and pub registries.
-RUN sed 's#"/etc/squid/allowed-domains.txt"#"/etc/squid/allowed-domains.txt" "/etc/squid/flet-domains.txt"#' \
+# Squid reads one file per acl line, so this adds a second line.
+RUN sed '/^acl allowed dstdomain/a acl allowed dstdomain "/etc/squid/flet-domains.txt"' \
       /etc/squid/squid.conf > /etc/squid/squid-flet.conf \
  && chmod 0644 /etc/squid/squid-flet.conf \
  && grep -q flet-domains /etc/squid/squid-flet.conf

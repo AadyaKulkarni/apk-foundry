@@ -24,10 +24,11 @@ jobs:
           docker build -t apk-foundry/egress-proxy:m5 docker/proxy
           docker build --progress=plain -f docker/flet.Dockerfile --build-context sample=samples/hello-flet -t apk-foundry/flet-builder:m5 docker
           docker images 'apk-foundry/*'; df -h /
+          tests/proxy-profiles.sh apk-foundry/egress-proxy:m5
       - name: Build the sample in the sandbox
         shell: pwsh
         run: |
-          ./scripts/build-apk.ps1 -Project samples/hello-flet -Out out -UseRegistries
+          ./scripts/build-apk.ps1 -Project samples/hello-flet -Out out -UseRegistries -TimeoutSeconds 1500
           $code = $LASTEXITCODE
           Write-Host "== egress"; Get-Content out/egress.log -ErrorAction SilentlyContinue | ForEach-Object { ($_ -split '\s+')[3,6] -join ' ' } | ForEach-Object { $_ -replace '(https?://[^/]+)/.*','$1' } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }
           Get-ChildItem out
