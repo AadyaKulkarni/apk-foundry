@@ -63,6 +63,8 @@ RUN mkdir -p /opt/flet-cache \
  && mv /home/builder /opt/flet-seed \
  && chown -R root:root /opt/flet-seed \
  && chmod -R a+rX /opt/flet-seed \
+ && test -n "$(find /opt/flet-seed -name 'python-android-dart-*-arm64-v8a.tar.gz')" \
+ && test -n "$(find /opt/flet-seed -name 'libdart_bridge-android-arm64-v8a-py*.so')" \
  && du -sh /opt/flet-seed /opt/flet-cache
 
 FROM tools

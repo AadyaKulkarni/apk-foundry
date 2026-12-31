@@ -125,6 +125,13 @@ if [[ $kind == flet ]]; then
   (cd /opt/flet-seed && find . -type f -size -1024k -print0 | xargs -0 cp --parents --remove-destination -t "$HOME/")
   echo "home folder prepared: $(du -sm "$HOME" | cut -f1) MB"
 
+  # The Python plugin would ask GitHub for its runtime on every build, even with a cached
+  # copy. Pointing it at the copies in the image skips that, so GitHub stays blocked.
+  dist=$(find /opt/flet-seed -name 'python-android-dart-*-arm64-v8a.tar.gz' -print -quit)
+  bridge=$(find /opt/flet-seed -name 'libdart_bridge-android-arm64-v8a-py*.so' -print -quit)
+  [[ -n $dist && -n $bridge ]] || fail "the build image is missing the Python runtime for Android" 70
+  export SERIOUS_PYTHON_BUILD_DIST=${dist%/*} SERIOUS_PYTHON_DART_BRIDGE_DIST=${bridge%/*}
+
   flutter=("$HOME"/flutter/*)
   export PATH="${flutter[0]}/bin:$PATH" JAVA_HOME=/opt/jdk21 PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
     HTTP_PROXY="http://$PROXY_HOST:3128" HTTPS_PROXY="http://$PROXY_HOST:3128" \
