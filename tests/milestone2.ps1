@@ -68,7 +68,7 @@ try {
         Assert-Results $lines 9 "network-registries"
         if ($IsLinux) {
             # Control: an ordinary container can reach that service.
-            docker run --rm --entrypoint timeout apk-foundry/android-builder:m4 5 bash -c "exec 3<>/dev/tcp/172.17.0.1/$port"
+            docker run --rm --entrypoint timeout apk-foundry/android-builder:m5 5 bash -c "exec 3<>/dev/tcp/172.17.0.1/$port"
             if ($LASTEXITCODE -ne 0) { Fail "host service control: an ordinary container could not reach it" }
         }
     } finally {

@@ -20,21 +20,41 @@ trap finish EXIT
 
 fail() { echo "error: $1" >&2; exit "$2"; }
 
-[[ -f $INPUT/settings.gradle || -f $INPUT/settings.gradle.kts ]] \
-  || fail "no settings.gradle or settings.gradle.kts at the project root" 64
+# An Expo project has no Gradle files until `expo prebuild` writes them.
+if [[ -f $INPUT/settings.gradle || -f $INPUT/settings.gradle.kts ]]; then
+  kind=gradle
+elif [[ -f $INPUT/package.json ]] && command -v node > /dev/null \
+  && node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, "")); process.exit(p.dependencies?.expo ? 0 : 1)' "$INPUT/package.json"; then
+  kind=expo
+else
+  fail "no settings.gradle or settings.gradle.kts at the project root" 64
+fi
+[[ $kind == gradle || ${OFFLINE:-1} == 0 ]] \
+  || fail "Expo projects need access to the package registries" 64
 
 mkdir -p "$WORK" "$GRADLE_USER_HOME"
 # Copy the source, leaving out local build output and machine-specific files.
-tar -C "$INPUT" --anchored --no-wildcards-match-slash \
-    --exclude=./.git --exclude=./.gradle --exclude=./local.properties \
-    --exclude=./build --exclude='./*/build' \
-    -cf - . | tar -C "$WORK" -xf -
+if [[ $kind == gradle ]]; then
+  skip=(--exclude=./.git --exclude=./.gradle --exclude=./local.properties
+    --exclude=./build --exclude='./*/build')
+else
+  skip=(--exclude=./.git --exclude=./node_modules --exclude='./*/node_modules' --exclude=./.expo
+    --exclude=./android/.gradle --exclude=./android/build --exclude=./android/local.properties
+    --exclude=./android/app/build --exclude=./android/app/.cxx)
+fi
+tar -C "$INPUT" --anchored --no-wildcards-match-slash "${skip[@]}" -cf - . | tar -C "$WORK" -xf -
+
+if [[ $kind == gradle ]]; then
+  workers=2 heap=2g metaspace=768m
+else
+  workers=${CPUS:-2} heap=3g metaspace=1g
+fi
 
 # The user-home properties file overrides the project's own settings.
 cat > "$GRADLE_USER_HOME/gradle.properties" <<PROPS
 org.gradle.daemon=false
-org.gradle.workers.max=2
-org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m
+org.gradle.workers.max=$workers
+org.gradle.jvmargs=-Xmx$heap -XX:MaxMetaspaceSize=$metaspace
 kotlin.compiler.execution.strategy=in-process
 android.builder.sdkDownload=false
 PROPS
@@ -48,20 +68,61 @@ systemProp.https.proxyPort=3128
 PROPS
 fi
 
-# release APKs come out unsigned; the signer adds the signature outside the sandbox.
-case ${VARIANT:-debug} in
-  debug) task=assembleDebug ;;
-  release) task=assembleRelease ;;
-  *) fail "unknown build variant" 64 ;;
-esac
+# The submitted Gradle wrapper is deliberately ignored (docs/decisions/0002).
+if [[ $kind == gradle ]]; then
+  # release APKs come out unsigned; the signer adds the signature outside the sandbox.
+  case ${VARIANT:-debug} in
+    debug) task=assembleDebug ;;
+    release) task=assembleRelease ;;
+    *) fail "unknown build variant" 64 ;;
+  esac
+  project=$WORK
+  run_gradle=(gradle)
+else
+  export CI=1 EXPO_NO_TELEMETRY=1 EXPO_OFFLINE=1 \
+    npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
+    npm_config_cache="$HOME/.npm" \
+    npm_config_proxy="http://$PROXY_HOST:3128" npm_config_https_proxy="http://$PROXY_HOST:3128"
 
-args=(-p "$WORK" --no-daemon --console=plain)
+  cd "$WORK"
+  if [[ -f package-lock.json || -f npm-shrinkwrap.json ]]; then
+    install=(npm ci)
+  elif [[ -f yarn.lock || -f pnpm-lock.yaml || -f bun.lock || -f bun.lockb ]]; then
+    fail "only npm is supported: add a package-lock.json" 64
+  else
+    install=(npm install)
+  fi
+  "${install[@]}" || fail "npm could not install the dependencies" 65
+
+  # A committed android folder is built as it is.
+  if [[ ! -f android/settings.gradle && ! -f android/settings.gradle.kts ]]; then
+    npx --no-install expo prebuild --platform android --no-install --template /opt/expo/template.tgz \
+      || fail "expo prebuild failed" 65
+  fi
+
+  # A debug build would need a development server, so Expo apps are always release builds.
+  task=assembleRelease
+  project=$WORK/android
+  # Phone processors only; this also halves the native compile time.
+  run_gradle=(/opt/gradle-expo/bin/gradle '-PreactNativeArchitectures=arm64-v8a,armeabi-v7a')
+  export NODE_ENV=production
+  # Native compilers start one job per visible processor, and each needs memory.
+  if (( $(nproc) > ${CPUS:-2} )) && taskset -c "0-$(( ${CPUS:-2} - 1 ))" true 2> /dev/null; then
+    run_gradle=(taskset -c "0-$(( ${CPUS:-2} - 1 ))" "${run_gradle[@]}")
+  fi
+fi
+
+args=(-p "$project" --no-daemon --console=plain)
 [[ ${OFFLINE:-1} == 1 ]] && args+=(--offline)
 
-# The submitted Gradle wrapper is deliberately ignored (docs/decisions/0002).
-gradle "${args[@]}" "$task" || fail "Gradle build failed" 65
+"${run_gradle[@]}" "${args[@]}" "$task" || fail "Gradle build failed" 65
 
-mapfile -t apks < <(find "$WORK" -type f -path '*/build/outputs/apk/*' -name '*.apk')
+# Includes memory-backed files. Not available in every sandbox.
+if peak=$(cat /sys/fs/cgroup/memory.peak 2> /dev/null); then
+  echo "peak memory: $(( peak / 1048576 )) MiB"
+fi
+
+mapfile -t apks < <(find "$project" -type f -path '*/build/outputs/apk/*' -not -path '*/node_modules/*' -name '*.apk')
 (( ${#apks[@]} > 0 )) || fail "build succeeded but produced no APK" 65
 
 for apk in "${apks[@]}"; do

@@ -1,9 +1,11 @@
 <#
 .SYNOPSIS
-Builds a debug APK from an Android/Gradle project inside a sandboxed container.
+Builds an APK from an Android/Gradle or Expo project inside a sandboxed container.
 .DESCRIPTION
 The build has no network unless -UseRegistries is given, which routes it through
 a proxy that only reaches package registries. -Runtime runsc adds gVisor.
+Expo projects use a second, larger image, need -UseRegistries, and are always release
+builds. Their memory, size and time limits are higher unless you pass your own.
 Exit codes: 0 ok, 2 setup problem, 64 unbuildable input, 65 build failed,
 70 the sandbox itself died, 124 timed out, 130 cancelled, 137 out of memory.
 -JobName and -CancelFile let a supervisor find the containers and stop the build.
@@ -28,8 +30,9 @@ param(
     [string]$CancelFile = "",
     [switch]$AcceptAndroidSdkLicense,
     [switch]$Rebuild,
-    [string]$Image = "apk-foundry/android-builder:m4",
-    [string]$ProxyImage = "apk-foundry/egress-proxy:m4"
+    [string]$Image = "apk-foundry/android-builder:m5",
+    [string]$ExpoImage = "apk-foundry/expo-builder:m5",
+    [string]$ProxyImage = "apk-foundry/egress-proxy:m5"
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,6 +68,30 @@ if (-not (Test-Path -LiteralPath $Project -PathType Container)) { Stop-Setup "Pr
 $projectPath = (Resolve-Path -LiteralPath $Project).Path
 if ($projectPath.Contains(",")) { Stop-Setup "The project path must not contain a comma." }
 
+$expo = $false
+$packageJson = Join-Path $projectPath "package.json"
+if (-not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle")) -and
+    -not (Test-Path -LiteralPath (Join-Path $projectPath "settings.gradle.kts")) -and
+    (Test-Path -LiteralPath $packageJson)) {
+    # An unreadable file is left for the build to reject.
+    try { $expo = [bool](Get-Content -LiteralPath $packageJson -Raw | ConvertFrom-Json).dependencies.expo } catch { }
+}
+if ($expo) {
+    if (-not $UseRegistries) { Stop-Setup "Expo projects need -UseRegistries, because npm packages are downloaded during the build." }
+    $limits = docker info --format '{{.NCPU}} {{.MemTotal}}'
+    $hostCpus = [int]"$limits".Split(' ')[0]
+    $hostGb = [math]::Round([long]"$limits".Split(' ')[1] / 1GB, 1)
+    if (-not $PSBoundParameters.ContainsKey("Memory")) { $Memory = "10g" }
+    if (-not $PSBoundParameters.ContainsKey("Cpus")) { $Cpus = [math]::Min(4, $hostCpus) }
+    if (-not $PSBoundParameters.ContainsKey("Pids")) { $Pids = 4096 }
+    if (-not $PSBoundParameters.ContainsKey("WorkSize")) { $WorkSize = "4g" }
+    if (-not $PSBoundParameters.ContainsKey("HomeSize")) { $HomeSize = "4g" }
+    if (-not $PSBoundParameters.ContainsKey("TimeoutSeconds")) { $TimeoutSeconds = 2400 }
+    if ($hostGb -lt 10) {
+        Write-Host "warning: Docker has $hostGb GB of memory. Expo builds may run out; give it 10 GB or more."
+    }
+}
+
 if ($Rebuild -or -not (docker images -q $Image)) {
     if (-not $AcceptAndroidSdkLicense) {
         Stop-Setup "Building the image needs -AcceptAndroidSdkLicense (terms: https://developer.android.com/studio/terms)."
@@ -72,6 +99,17 @@ if ($Rebuild -or -not (docker images -q $Image)) {
     Write-Host "Building $Image (first run downloads several GB)..."
     docker build --build-arg ACCEPT_ANDROID_SDK_LICENSE=yes -t $Image (Join-Path $PSScriptRoot "../docker")
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Image build failed." }
+}
+if ($expo -and ($Rebuild -or -not (docker images -q $ExpoImage))) {
+    if (-not $AcceptAndroidSdkLicense) {
+        Stop-Setup ("missing image $ExpoImage. Build it once: .\scripts\build-apk.ps1 -Project .\samples\hello-expo " +
+            "-UseRegistries -AcceptAndroidSdkLicense")
+    }
+    Write-Host "Building $ExpoImage (several more GB; this takes a while)..."
+    $sample = Join-Path $PSScriptRoot "../samples/hello-expo"
+    docker build --build-arg "BASE=$Image" --build-context "sample=$sample" -t $ExpoImage `
+        -f (Join-Path $PSScriptRoot "../docker/expo.Dockerfile") (Join-Path $PSScriptRoot "../docker")
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Expo image build failed." }
 }
 if ($UseRegistries -and ($Rebuild -or -not (docker images -q $ProxyImage))) {
     docker build -t $ProxyImage (Join-Path $PSScriptRoot "../docker/proxy")
@@ -91,12 +129,12 @@ $dockerArgs = @(
     "--memory", $Memory, "--memory-swap", $Memory, "--cpus", "$Cpus", "--pids-limit", "$Pids",
     "--ulimit", "nofile=4096:4096",
     "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=1",
-    "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=512m",
+    "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=1g",
     "--tmpfs", "/work:$owned,exec,size=$WorkSize",
     "--tmpfs", "/home/builder:$owned,exec,size=$HomeSize",
     "--tmpfs", "/out:$owned,noexec,size=512m",
     "--mount", "type=bind,src=$projectPath,dst=/input,readonly",
-    "-e", "HOLD=1", "-e", "VARIANT=$Variant"
+    "-e", "HOLD=1", "-e", "VARIANT=$Variant", "-e", "CPUS=$Cpus"
 )
 if ($Runtime) { $dockerArgs += @("--runtime", $Runtime) }
 if ($Runtime -ne "runsc") {
@@ -135,7 +173,7 @@ try {
     } else {
         $dockerArgs += @("--network", "none")
     }
-    $dockerArgs += $Image
+    $dockerArgs += if ($expo) { $ExpoImage } else { $Image }
 
     docker @dockerArgs | Out-Null
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Could not create the build container." }

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -58,7 +58,7 @@ async function submit(init: RequestInit): Promise<string> {
 async function files(dir: string, prefix: string): Promise<Item[]> {
   const items: Item[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (['build', '.gradle'].includes(entry.name)) continue;
+    if (['build', '.gradle', 'node_modules', 'android', '.expo'].includes(entry.name)) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) items.push(...(await files(path, `${prefix}${entry.name}/`)));
     else items.push({ name: prefix + entry.name, content: await readFile(path) });
@@ -79,7 +79,7 @@ async function until(what: string, check: () => Promise<boolean>, seconds: numbe
   }
 }
 const finished = (id: string) => until(`job ${id}`, async () =>
-  ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes((await job(id)).state), 900);
+  ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes((await job(id)).state), 2700);
 
 const containers = () => execFileSync('docker', ['ps', '-aq', '--filter', 'name=apkf-']).toString().trim();
 const networks = () => execFileSync('docker', ['network', 'ls', '-q', '--filter', 'name=apkf-']).toString().trim();
@@ -99,9 +99,13 @@ async function expectApk(id: string) {
     const file = join(dataDir, 'downloaded.apk');
     await writeFile(file, bytes, { mode: 0o644 });
     const report = execFileSync('docker', ['run', '--rm', '--network', 'none', '-v', `${file}:/downloaded.apk:ro`,
-      '--entrypoint', '/opt/android-sdk/build-tools/36.0.0/apksigner', 'apk-foundry/android-builder:m4',
+      '--entrypoint', '/opt/android-sdk/build-tools/36.0.0/apksigner', 'apk-foundry/android-builder:m5',
       'verify', '--print-certs', '/downloaded.apk']).toString();
     assert.ok(report.includes(artifact.certSha256), report);
+    if (process.env.E2E_KEEP) {
+      await mkdir(process.env.E2E_KEEP, { recursive: true });
+      await writeFile(join(process.env.E2E_KEEP, `${artifact.package}.apk`), bytes);
+    }
   }
   return result;
 }
@@ -115,58 +119,68 @@ try {
   start('signer-main.ts', { APKF_MASTER_KEY: masterKey });
   let worker = start('worker-main.ts');
   await until('the API', async () => (await fetch(`${base}/healthz`).catch(() => undefined))?.ok === true, 60);
-  const sample = await files(join(platform, '../samples/hello-java'), 'hello-java/');
+  if (process.env.E2E_ONLY === 'expo') {
+    const app = await uploadZip(await files(join(platform, '../samples/hello-expo'), 'hello-expo/'));
+    const built = await expectApk(app);
+    assert.equal(built.artifacts[0].package, 'dev.apkfoundry.helloexpo');
+    for (const line of (await log(app)).split('\n').filter((l) => /peak memory|BUILD SUCCESSFUL|OK in /.test(l))) {
+      console.log(line);
+    }
+    passed('an Expo project is prebuilt, compiled and signed');
+  } else {
+    const sample = await files(join(platform, '../samples/hello-java'), 'hello-java/');
 
-  // Prints everything a build script can see in its environment.
-  const nosy = sample.map((item) => item.name.endsWith('settings.gradle.kts')
-    ? { ...item, content: `${item.content}\nprintln(System.getenv().toString())\n` } : item);
-  const first = await uploadZip(nosy);
-  const stream = await (await get(`/api/jobs/${first}/events`)).text();
-  assert.match(stream, /BUILD SUCCESSFUL/);
-  assert.match(stream, /data: COMPLETED/);
-  assert.ok(!stream.includes(dataDir), 'the log shows a server path');
-  const original = (await expectApk(first)).artifacts[0];
-  assert.equal(original.package, 'dev.apkfoundry.hellojava');
-  assert.match(await log(first), /GRADLE_RO_DEP_CACHE/);
-  assert.ok(!(await log(first)).includes(masterKey), 'the build could see the master key');
-  passed('zip upload builds, streams its log and returns a signed release APK');
+    // Prints everything a build script can see in its environment.
+    const nosy = sample.map((item) => item.name.endsWith('settings.gradle.kts')
+      ? { ...item, content: `${item.content}\nprintln(System.getenv().toString())\n` } : item);
+    const first = await uploadZip(nosy);
+    const stream = await (await get(`/api/jobs/${first}/events`)).text();
+    assert.match(stream, /BUILD SUCCESSFUL/);
+    assert.match(stream, /data: COMPLETED/);
+    assert.ok(!stream.includes(dataDir), 'the log shows a server path');
+    const original = (await expectApk(first)).artifacts[0];
+    assert.equal(original.package, 'dev.apkfoundry.hellojava');
+    assert.match(await log(first), /GRADLE_RO_DEP_CACHE/);
+    assert.ok(!(await log(first)).includes(masterKey), 'the build could see the master key');
+    passed('zip upload builds, streams its log and returns a signed release APK');
 
-  const kotlin = await expectApk(await submit({
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      repo: 'https://github.com/AadyaKulkarni/apk-foundry',
-      ref: process.env.E2E_REF || 'main',
-      path: 'samples/hello-kotlin',
-    }),
-  }));
-  assert.notEqual(kotlin.artifacts[0].certSha256, original.certSha256);
-  passed('GitHub repository builds and gets its own key');
+    const kotlin = await expectApk(await submit({
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repo: 'https://github.com/AadyaKulkarni/apk-foundry',
+        ref: process.env.E2E_REF || 'main',
+        path: 'samples/hello-kotlin',
+      }),
+    }));
+    assert.notEqual(kotlin.artifacts[0].certSha256, original.certSha256);
+    passed('GitHub repository builds and gets its own key');
 
-  const broken = sample.map((item) => item.name.endsWith('.java')
-    ? { ...item, content: `${item.content}\nthis is not java\n` } : item);
-  const bad = await uploadZip(broken);
-  await finished(bad);
-  assert.equal((await job(bad)).state, 'FAILED');
-  assert.match(await log(bad), /compileReleaseJavaWithJavac/);
-  passed('a compile error ends FAILED with the reason in the log');
+    const broken = sample.map((item) => item.name.endsWith('.java')
+      ? { ...item, content: `${item.content}\nthis is not java\n` } : item);
+    const bad = await uploadZip(broken);
+    await finished(bad);
+    assert.equal((await job(bad)).state, 'FAILED');
+    assert.match(await log(bad), /compileReleaseJavaWithJavac/);
+    passed('a compile error ends FAILED with the reason in the log');
 
-  const doomed = await uploadZip(sample);
-  await until('the build to start', () => running(doomed), 120);
-  await fetch(`${base}/api/jobs/${doomed}/cancel`, { method: 'POST', headers: auth });
-  await finished(doomed);
-  assert.equal((await job(doomed)).state, 'CANCELLED');
-  assert.equal(containers() + networks(), '', 'cancel left containers or networks behind');
-  passed('cancelling a running build removes its containers');
+    const doomed = await uploadZip(sample);
+    await until('the build to start', () => running(doomed), 120);
+    await fetch(`${base}/api/jobs/${doomed}/cancel`, { method: 'POST', headers: auth });
+    await finished(doomed);
+    assert.equal((await job(doomed)).state, 'CANCELLED');
+    assert.equal(containers() + networks(), '', 'cancel left containers or networks behind');
+    passed('cancelling a running build removes its containers');
 
-  const interrupted = await uploadZip(sample);
-  await until('the build to start', () => running(interrupted), 120);
-  worker.kill('SIGKILL');
-  worker = start('worker-main.ts');
-  const recovered = await expectApk(interrupted);
-  assert.equal(recovered.attempts, 2);
-  assert.equal(recovered.artifacts[0].certSha256, original.certSha256, 'an update would not install');
-  await until('cleanup', async () => containers() + networks() === '', 60);
-  passed('a build survives its worker being killed, and a rebuild is signed with the same key');
+    const interrupted = await uploadZip(sample);
+    await until('the build to start', () => running(interrupted), 120);
+    worker.kill('SIGKILL');
+    worker = start('worker-main.ts');
+    const recovered = await expectApk(interrupted);
+    assert.equal(recovered.attempts, 2);
+    assert.equal(recovered.artifacts[0].certSha256, original.certSha256, 'an update would not install');
+    await until('cleanup', async () => containers() + networks() === '', 60);
+    passed('a build survives its worker being killed, and a rebuild is signed with the same key');
+  }
   console.log('end to end: all checks passed');
 } finally {
   for (const child of children) child.kill('SIGTERM');

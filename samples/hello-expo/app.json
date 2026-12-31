@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Hello Expo",
+    "slug": "hello-expo",
+    "version": "1.0.0",
+    "android": {
+      "package": "dev.apkfoundry.helloexpo",
+      "versionCode": 1
+    }
+  }
+}
