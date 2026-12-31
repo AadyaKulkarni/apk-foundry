@@ -46,7 +46,11 @@ RUN export HOME=/home/builder JAVA_HOME=/opt/jdk21 PATH=/home/builder/flutter/${
  && printf 'org.gradle.daemon=false\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' > "$GRADLE_USER_HOME/gradle.properties" \
  && git config --global --add safe.directory '*' \
  && cd /tmp/sample \
- && /opt/flet-venv/bin/flet build apk --yes --no-rich-output --arch arm64-v8a
+ && n=0; until /opt/flet-venv/bin/flet build apk --yes --no-rich-output --arch arm64-v8a; do \
+      n=$((n+1)); [ "$n" -ge 3 ] && exit 1; \
+      echo "warm-up build failed (attempt $n). A package registry may be unreachable; retrying in 60s."; \
+      sleep 60; \
+    done
 USER root
 # The dependency cache is shared and read-only. The rest of the home directory is kept
 # as a seed that each build links into its own empty home, at the same paths.

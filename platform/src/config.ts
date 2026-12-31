@@ -5,6 +5,9 @@ const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 export interface S3Settings { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string }
 
+/** Any OpenAI-compatible endpoint, used only to explain failed builds. */
+export interface LlmSettings { baseUrl: string; apiKey: string; model: string }
+
 export interface Config {
   /** Artifacts go to local disk unless an S3-compatible server is configured. */
   s3: S3Settings | undefined;
@@ -22,6 +25,10 @@ export interface Config {
   allowUnsandboxed: boolean;
   concurrency: number;
   timeoutSeconds: number;
+  llm?: LlmSettings;
+  /** Lets a metrics scraper read /metrics without an invite token. */
+  metricsToken?: string;
+  metricsWindowHours: number;
   /** Expo and Flet builds compile more and take much longer. */
   expoTimeoutSeconds: number;
   maxAttempts: number;
@@ -55,6 +62,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       accessKeyId: env.APKF_S3_ACCESS_KEY ?? '',
       secretAccessKey: env.APKF_S3_SECRET_KEY ?? '',
     } : undefined,
+    // All three are needed: without a model name there is nothing to call, and
+    // guessing one would send the build log somewhere the operator did not choose.
+    llm: env.APKF_LLM_API_KEY && env.APKF_LLM_MODEL && env.APKF_LLM_BASE_URL ? {
+      baseUrl: env.APKF_LLM_BASE_URL,
+      apiKey: env.APKF_LLM_API_KEY,
+      model: env.APKF_LLM_MODEL,
+    } : undefined,
+    metricsToken: env.APKF_METRICS_TOKEN,
+    metricsWindowHours: number(env.APKF_METRICS_WINDOW_HOURS, 168),
     databaseUrl: env.DATABASE_URL ?? 'postgres://apkf:apkf@127.0.0.1:55432/apkf',
     redisUrl: env.REDIS_URL ?? 'redis://127.0.0.1:56379',
     dataDir: resolve(env.APKF_DATA_DIR ?? resolve(repoRoot, 'data')),

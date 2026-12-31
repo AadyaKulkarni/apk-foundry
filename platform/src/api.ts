@@ -12,6 +12,7 @@ import type { Config } from './config.ts';
 import { isTerminal, Store, type Job } from './db.ts';
 import { archiveUrl, downloadRepo } from './github.ts';
 import { Logs } from './logs.ts';
+import { prometheus } from './metrics.ts';
 import { findProjectRoot, preflight } from './preflight.ts';
 import { buildQueue, enqueue } from './queue.ts';
 import { extractZip, UploadError } from './unzip.ts';
@@ -33,7 +34,7 @@ const view = (job: Job) => ({
   id: job.id, state: job.state, source: job.source, attempts: job.attempts, error: job.error,
   // Unsigned files are never offered.
   artifacts: job.state === 'COMPLETED' ? job.artifacts : [], createdAt: job.created_at, finishedAt: job.finished_at,
-  cancelRequested: job.cancel_requested,
+  cancelRequested: job.cancel_requested, metrics: job.metrics, explanation: job.explanation,
 });
 
 export async function buildApp(config: Config) {
@@ -181,6 +182,23 @@ export async function buildApp(config: Config) {
     await enqueue(queue, config, id);
     reply.status(201);
     return view((await store.get(id))!);
+  });
+
+  // Server-wide figures, not per owner: this is an invite-only deployment.
+  app.get('/api/metrics', async (request) => {
+    requireOwner(request);
+    return store.summary(config.metricsWindowHours);
+  });
+
+  // The scrape endpoint takes its own token, so a monitoring system needs no invite.
+  app.get('/metrics', async (request, reply) => {
+    const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
+    // Both sides are hashed first, so the comparison is constant time whatever the length.
+    const scraper = config.metricsToken && bearer
+      && timingSafeEqual(digest(bearer), digest(config.metricsToken));
+    if (!scraper) requireOwner(request);
+    reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    return prometheus(await store.summary(config.metricsWindowHours));
   });
 
   app.get('/api/jobs', async (request) => (await store.list(requireOwner(request))).map(view));

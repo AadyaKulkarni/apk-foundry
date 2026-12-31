@@ -1,0 +1,26 @@
+[Unit]
+Description=apk-foundry API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User=apkf
+WorkingDirectory=/opt/apk-foundry/platform
+EnvironmentFile=/etc/apk-foundry/apkf.env
+ExecStart=/usr/bin/npm run api
+Restart=always
+RestartSec=5
+# The API never touches Docker or the signing key.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/apk-foundry
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

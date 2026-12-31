@@ -1,0 +1,24 @@
+[Unit]
+Description=apk-foundry signing service
+After=network-online.target docker.service postgresql.service redis-server.service
+Requires=docker.service
+
+[Service]
+User=apkf
+SupplementaryGroups=docker
+WorkingDirectory=/opt/apk-foundry/platform
+EnvironmentFile=/etc/apk-foundry/apkf.env
+# Read by systemd as root, before dropping to apkf, so it stays 0600 root:root.
+EnvironmentFile=/etc/apk-foundry/signer.env
+ExecStart=/usr/bin/npm run signer
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/apk-foundry
+# The key is in memory here; keep it out of core dumps.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

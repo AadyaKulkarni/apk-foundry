@@ -1,6 +1,8 @@
 // Postgres is the source of truth for job state. Every change is a conditional
 // update, so a late or duplicate worker cannot overwrite a newer result.
 import pg from 'pg';
+import type { Explanation } from './explain.ts';
+import type { JobMetrics, Quantiles, Summary } from './metrics.ts';
 
 export const TERMINAL = ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'] as const;
 export type State = 'QUEUED' | 'BUILDING' | 'SIGNING' | (typeof TERMINAL)[number];
@@ -34,6 +36,8 @@ export interface Job {
   error: string | null;
   /** Unsigned files while SIGNING; signed ones once COMPLETED. */
   artifacts: (Artifact | SignedArtifact)[];
+  metrics: JobMetrics;
+  explanation: Explanation | null;
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
@@ -57,6 +61,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_owner_created ON jobs (owner, created_at DESC);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS sign_attempts int NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS metrics jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS explanation jsonb;
+CREATE INDEX IF NOT EXISTS jobs_created ON jobs (created_at DESC);
 -- One key per user and package name, so that app updates install. Keystore and password are encrypted.
 CREATE TABLE IF NOT EXISTS signing_keys (
   owner text NOT NULL,
@@ -169,6 +176,84 @@ export class Store {
         WHERE id=$1 AND attempts=$2 AND state='SIGNING' AND NOT cancel_requested`,
       [id, attempt, JSON.stringify(artifacts)]);
     return rowCount === 1;
+  }
+
+  /** What a build cost. Informational, so this is not fenced by the attempt number. */
+  async recordMetrics(id: string, metrics: JobMetrics): Promise<void> {
+    await this.pool.query('UPDATE jobs SET metrics = metrics || $2::jsonb WHERE id=$1', [id, JSON.stringify(metrics)]);
+  }
+
+  async recordExplanation(id: string, explanation: Explanation): Promise<void> {
+    await this.pool.query('UPDATE jobs SET explanation=$2 WHERE id=$1', [id, JSON.stringify(explanation)]);
+  }
+
+  /** Aggregates over the last `hours`. Percentiles are computed by Postgres. */
+  async summary(hours: number): Promise<Summary> {
+    const since = `now() - make_interval(hours => ${Number(hours) || 168})`;
+    const quantiles = (row: Record<string, unknown> | undefined, prefix: string): Quantiles => ({
+      p50: Math.round(Number(row?.[`${prefix}_p50`] ?? 0)),
+      p95: Math.round(Number(row?.[`${prefix}_p95`] ?? 0)),
+      max: Math.round(Number(row?.[`${prefix}_max`] ?? 0)),
+    });
+
+    const states = await this.pool.query<{ state: string; n: number }>(
+      `SELECT state, count(*)::int AS n FROM jobs WHERE created_at > ${since} GROUP BY state`);
+    const timing = await this.pool.query(
+      `SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY wait) AS wait_p50,
+              percentile_disc(0.95) WITHIN GROUP (ORDER BY wait) AS wait_p95,
+              max(wait) AS wait_max,
+              percentile_disc(0.5) WITHIN GROUP (ORDER BY total) AS total_p50,
+              percentile_disc(0.95) WITHIN GROUP (ORDER BY total) AS total_p95,
+              max(total) AS total_max
+         FROM (SELECT extract(epoch FROM started_at - created_at) AS wait,
+                      extract(epoch FROM finished_at - started_at) AS total
+                 FROM jobs
+                WHERE created_at > ${since} AND started_at IS NOT NULL AND finished_at IS NOT NULL) t`);
+    const kinds = await this.pool.query<{ kind: string; builds: number; peak: number | null }
+      & Record<string, unknown>>(
+      `SELECT metrics->>'kind' AS kind, count(*)::int AS builds,
+              max((metrics->>'peakMemoryMiB')::numeric) AS peak,
+              percentile_disc(0.5) WITHIN GROUP (ORDER BY (metrics->>'buildSeconds')::numeric) AS build_p50,
+              percentile_disc(0.95) WITHIN GROUP (ORDER BY (metrics->>'buildSeconds')::numeric) AS build_p95,
+              max((metrics->>'buildSeconds')::numeric) AS build_max
+         FROM jobs
+        WHERE created_at > ${since} AND metrics->>'kind' IS NOT NULL
+        GROUP BY 1 ORDER BY 1`);
+    const cache = await this.pool.query<{ gradle: number; cached: number }>(
+      `SELECT count(*)::int AS gradle, count(*) FILTER (WHERE (metrics->>'cached')::boolean)::int AS cached
+         FROM jobs WHERE created_at > ${since} AND metrics->>'kind' = 'gradle' AND metrics ? 'cached'`);
+    const failures = await this.pool.query<{ reason: string; count: number }>(
+      `SELECT coalesce(error, 'no reason recorded') AS reason, count(*)::int AS count
+         FROM jobs WHERE created_at > ${since} AND state IN ('FAILED','TIMED_OUT')
+        GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`);
+    const egress = await this.pool.query<{ requests: number; denied: number; bytes: number }>(
+      `SELECT coalesce(sum((metrics->>'registryRequests')::bigint), 0)::bigint AS requests,
+              coalesce(sum((metrics->>'deniedRequests')::bigint), 0)::bigint AS denied,
+              coalesce(sum((metrics->>'registryBytes')::bigint), 0)::bigint AS bytes
+         FROM jobs WHERE created_at > ${since}`);
+
+    const byState = Object.fromEntries(states.rows.map((row) => [row.state, row.n]));
+    const gradle = cache.rows[0]?.gradle ?? 0;
+    const servedFromCache = cache.rows[0]?.cached ?? 0;
+    return {
+      windowHours: hours,
+      jobs: { total: states.rows.reduce((sum, row) => sum + row.n, 0), byState },
+      queueWait: quantiles(timing.rows[0], 'wait'),
+      endToEnd: quantiles(timing.rows[0], 'total'),
+      byKind: kinds.rows.map((row) => ({
+        kind: row.kind,
+        builds: row.builds,
+        buildSeconds: quantiles(row, 'build'),
+        peakMemoryMiB: row.peak === null ? null : Math.round(Number(row.peak)),
+      })),
+      cache: { gradleBuilds: gradle, servedFromCache, hitRate: gradle > 0 ? servedFromCache / gradle : null },
+      failures: failures.rows.map((row) => ({ reason: row.reason, count: row.count })),
+      egress: {
+        registryRequests: Number(egress.rows[0]?.requests ?? 0),
+        deniedRequests: Number(egress.rows[0]?.denied ?? 0),
+        registryMiB: Math.round(Number(egress.rows[0]?.bytes ?? 0) / 1048576),
+      },
+    };
   }
 
   async getKey(owner: string, packageName: string): Promise<KeyRecord | undefined> {

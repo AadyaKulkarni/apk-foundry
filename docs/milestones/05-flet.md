@@ -32,8 +32,9 @@ One run each on a GitHub `ubuntu-24.04` runner, so treat these as rough.
 
 | | runc | gVisor |
 |---|---|---|
-| Sample app, start to finished APK | 273 s | see the `flet (runsc)` CI job |
-| Peak memory | 9.5 GB | |
+| Sample app, start to finished APK | 273 s | 623 s |
+| Peak memory | 9.5 GB | not reported: gVisor does not expose the cgroup file |
+| Building the image itself | 674 s | 912 s |
 
 ## How the sandbox manages it
 

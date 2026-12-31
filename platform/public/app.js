@@ -30,6 +30,53 @@ function signedIn(yes) {
   }
 }
 
+const seconds = (value) => (value >= 90 ? `${Math.round(value / 60)} min` : `${Math.round(value)}s`);
+
+async function metrics() {
+  const summary = await api('/api/metrics');
+  const rows = [];
+  const row = (name, value) => rows.push([name, value]);
+  const head = (name) => rows.push([name, null]);
+  const spread = (q) => `${seconds(q.p50)} / ${seconds(q.p95)}`;
+
+  head(`Last ${Math.round(summary.windowHours / 24)} days · median / 95th percentile`);
+  row('Jobs', String(summary.jobs.total));
+  for (const [state, n] of Object.entries(summary.jobs.byState)) row(state.toLowerCase(), String(n));
+  if (summary.jobs.total > 0) {
+    row('Queue wait', spread(summary.queueWait));
+    row('Submitted to signed APK', spread(summary.endToEnd));
+  }
+  for (const kind of summary.byKind) {
+    head(`${kind.kind} · ${plural(kind.builds, 'build')}`);
+    row('Time in the sandbox', spread(kind.buildSeconds));
+    if (kind.peakMemoryMiB) row('Highest peak memory', `${(kind.peakMemoryMiB / 1024).toFixed(1)} GB`);
+  }
+  if (summary.cache.hitRate !== null) {
+    head('Dependency cache');
+    row('Gradle builds that downloaded nothing',
+      `${Math.round(summary.cache.hitRate * 100)}% of ${summary.cache.gradleBuilds}`);
+  }
+  head('Through the egress proxy');
+  row('Allowed to a registry', `${plural(summary.egress.registryRequests, 'request')} · ${summary.egress.registryMiB} MB`);
+  row('Refused', String(summary.egress.deniedRequests));
+  if (summary.failures.length) {
+    head('Why builds failed');
+    for (const failure of summary.failures) row(failure.reason, String(failure.count));
+  }
+
+  $('#metrics').replaceChildren(...rows.flatMap(([name, value]) => {
+    const term = document.createElement('dt');
+    term.textContent = name;
+    if (value === null) {
+      term.className = 'head';
+      return [term];
+    }
+    const data = document.createElement('dd');
+    data.textContent = value;
+    return [term, data];
+  }));
+}
+
 async function refresh() {
   const jobs = await api('/api/jobs');
   signedIn(true);
@@ -42,6 +89,7 @@ async function refresh() {
     item.append(button);
     return item;
   }));
+  await metrics().catch(() => {});
   // Keep the list's states current while anything is still running.
   clearTimeout(listTimer);
   if (jobs.some((job) => !DONE.includes(job.state))) {
@@ -49,10 +97,32 @@ async function refresh() {
   }
 }
 
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 function show(job) {
   $('#title').textContent = job.source;
   $('#state').textContent = job.state;
   $('#error').textContent = job.error ?? '';
+
+  const why = job.explanation;
+  $('#why').hidden = !why;
+  if (why) {
+    $('#reason').textContent = why.summary;
+    $('#evidence').textContent = why.evidence ?? '';
+    $('#whofrom').textContent = why.source === 'model'
+      ? 'Written by a language model from the build log. It can be wrong; the log is the record.'
+      : 'Matched from the build log by this server.';
+  }
+
+  const m = job.metrics ?? {};
+  const cost = [];
+  if (m.kind) cost.push(`${m.kind} project`);
+  if (m.buildSeconds) cost.push(`${m.buildSeconds}s in the sandbox`);
+  if (m.peakMemoryMiB) cost.push(`${(m.peakMemoryMiB / 1024).toFixed(1)} GB peak memory`);
+  if (m.cached) cost.push('dependencies served from the cache');
+  else if (m.registryRequests) cost.push(plural(m.registryRequests, 'registry request'));
+  if (m.deniedRequests) cost.push(`${plural(m.deniedRequests, 'request')} refused by the proxy`);
+  $('#cost').textContent = cost.join(' · ');
   $('#cancel').hidden = DONE.includes(job.state);
   $('#downloads').replaceChildren(...job.artifacts.map((artifact) => {
     const link = document.createElement('a');

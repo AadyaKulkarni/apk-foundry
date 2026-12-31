@@ -40,7 +40,13 @@ RUN yes | sdkmanager --licenses > /dev/null \
 # Build a throwaway project once so common dependencies are already on disk.
 FROM sdk AS warmup
 COPY warmup /tmp/warmup
-RUN gradle -p /tmp/warmup -g /tmp/gradle-home --no-daemon --console=plain assembleDebug assembleRelease \
+# Retried: this step is the one that depends on Maven Central and Google's repository
+# being up, and a registry outage lasting a minute should not fail the image build.
+RUN n=0; until gradle -p /tmp/warmup -g /tmp/gradle-home --no-daemon --console=plain assembleDebug assembleRelease; do \
+      n=$((n+1)); [ "$n" -ge 3 ] && exit 1; \
+      echo "warm-up build failed (attempt $n). A package registry may be unreachable; retrying in 60s."; \
+      sleep 60; \
+    done \
  && mkdir -p /opt/dep-cache \
  && cp -a /tmp/gradle-home/caches/modules-2 /opt/dep-cache/ \
  && find /opt/dep-cache -name '*.lock' -delete \

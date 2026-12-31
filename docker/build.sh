@@ -35,6 +35,8 @@ fi
 [[ $kind == gradle || ${OFFLINE:-1} == 0 ]] \
   || fail "Expo and Flet projects need access to the package registries" 64
 
+echo "project kind: $kind"
+
 mkdir -p "$WORK" "$GRADLE_USER_HOME"
 # Copy the source, leaving out local build output and machine-specific files.
 if [[ $kind == gradle ]]; then
