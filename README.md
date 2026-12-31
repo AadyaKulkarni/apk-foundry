@@ -55,7 +55,8 @@ Peak memory: 1.2 GB for Gradle, 7.3 GB for Expo, 9.5 GB for Flet. Images: 1.8 GB
 
 ## Quick start
 
-A single build, no server, on Windows with Docker Desktop:
+A single build, no server, on Windows with Docker Desktop. Give Docker at least 6 GB of
+memory first (Settings, Resources, Memory), or the image build runs out of Java heap:
 
 ```powershell
 git clone https://github.com/AadyaKulkarni/apk-foundry

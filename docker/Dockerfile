@@ -37,13 +37,16 @@ RUN yes | sdkmanager --licenses > /dev/null \
  && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" \
  && chmod -R a+rX "$ANDROID_HOME"
 
-# Build a throwaway project once so common dependencies are already on disk.
+# Build a throwaway project once so common dependencies are already on disk. The heap is
+# pinned: Gradle otherwise takes a quarter of the container's memory, and lint analysis
+# runs out of heap on a machine that has given Docker only a gigabyte or two.
 FROM sdk AS warmup
 COPY warmup /tmp/warmup
 # Retried, with a time limit on each attempt: this step depends on Maven Central and
 # Google's repository being up. An outage lasting a minute should not fail the image
 # build, and a connection that hangs should not hold the whole job until it is killed.
-RUN n=0; until timeout -k 30 900 gradle -p /tmp/warmup -g /tmp/gradle-home --no-daemon --console=plain assembleDebug assembleRelease; do \
+RUN n=0; until timeout -k 30 900 gradle -p /tmp/warmup -g /tmp/gradle-home --no-daemon --console=plain \
+      '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m' assembleDebug assembleRelease; do \
       n=$((n+1)); [ "$n" -ge 3 ] && exit 1; \
       echo "warm-up build failed (attempt $n). A package registry may be unreachable; retrying in 60s."; \
       sleep 60; \
